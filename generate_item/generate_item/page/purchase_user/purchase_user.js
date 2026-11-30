@@ -320,19 +320,33 @@ class PurchaseUserDashboard {
 
 				<!-- ── Number Cards: 5 stage cards + 3 PO value/delivery cards, 4 per row ── -->
 				<div class="pud-kpi-grid-4">
+					<div class="pud-kpi-row pud-kpi-row--extra" data-role="extra-kpis-first"></div>
 					<div class="pud-kpi-row" data-role="top-kpis"></div>
 					<div class="pud-kpi-row pud-kpi-row--po" data-role="po-kpis"></div>
+					<div class="pud-kpi-row pud-kpi-row--extra" data-role="extra-kpis"></div>
 				</div>
+
+				<!-- ── Section 01 · Purchase Order Trend (month-wise value) ── -->
+				<section class="pud-section" data-section="po-trend">
+					${this.section_head("01", __("Purchase Order Trend"))}
+					<div class="pud-card pud-trend-card">
+						<div class="pud-trend-head">
+							<div class="pud-trend-title">${__("Month-wise Purchase Value")}</div>
+							<div class="pud-trend-sub" data-role="po-trend-sub"></div>
+						</div>
+						<div data-role="po-trend-chart"></div>
+					</div>
+				</section>
 
 				<!-- ── Section 01 · Purchase Order Workflow Status ── -->
 				<section class="pud-section" data-section="po-workflow">
-					${this.section_head("01", __("Purchase Order Workflow Status"))}
+					${this.section_head("02", __("Purchase Order Workflow Status"))}
 					<div data-po-workflow></div>
 				</section>
 
 				<!-- ── Section 02 · Creator Leaderboard ── -->
 				<section class="pud-section" data-section="leaderboard">
-					${this.section_head("02", __("Creator Leaderboard (Purchase Orders)"))}
+					${this.section_head("03", __("Creator Leaderboard (Purchase Orders)"))}
 					<div class="pud-leaderboard-grid"></div>
 				</section>
 
@@ -437,6 +451,19 @@ class PurchaseUserDashboard {
 					} catch (err) {}
 				}
 				this.open_list_view(cardId, doctype, docNames);
+				return;
+			}
+
+			// New cards (suppliers, MR / PO status) -> list view with the filters in data-xlist
+			const xList = e.target.closest("[data-xlist]");
+			if (xList) {
+				e.preventDefault();
+				e.stopPropagation();
+				try {
+					const { doctype, filters } = JSON.parse(xList.dataset.xlist);
+					frappe.route_options = filters || {};
+					frappe.set_route("List", doctype);
+				} catch (err) { console.error(err); }
 				return;
 			}
 
@@ -820,6 +847,8 @@ class PurchaseUserDashboard {
 			try { this.render_summary(data); } catch (e) { console.error("Error in render_summary:", e); }
 			try { this.render_top_kpis(data); } catch (e) { console.error("Error in render_top_kpis:", e); }
 			try { this.render_po_kpis(data); } catch (e) { console.error("Error in render_po_kpis:", e); }
+			try { this.render_extra_kpis(data); } catch (e) { console.error("Error in render_extra_kpis:", e); }
+			try { this.render_po_trend(data); } catch (e) { console.error("Error in render_po_trend:", e); }
 			try { this.render_po_workflow(data); } catch (e) { console.error("Error in render_po_workflow:", e); }
 			try { this.render_leaderboard(data); } catch (e) { console.error("Error in render_leaderboard:", e); }
 
@@ -835,7 +864,11 @@ class PurchaseUserDashboard {
 		const sumEl = this.wrapper.querySelector('[data-field="summary"]');
 		if (sumEl) sumEl.textContent = __("Loading…");
 		const poKpiEl = this.wrapper.querySelector('[data-role="po-kpis"]');
-		if (poKpiEl) poKpiEl.innerHTML = this.skeleton_cards(3, 170);
+		if (poKpiEl) poKpiEl.innerHTML = this.skeleton_cards(2, 170);
+		const extraEl = this.wrapper.querySelector('[data-role="extra-kpis"]');
+		if (extraEl) extraEl.innerHTML = this.skeleton_cards(2, 170);
+		const extraFirstEl = this.wrapper.querySelector('[data-role="extra-kpis-first"]');
+		if (extraFirstEl) extraFirstEl.innerHTML = this.skeleton_cards(3, 170);
 		const wfEl = this.wrapper.querySelector('[data-po-workflow]');
 		if (wfEl) wfEl.innerHTML = '<div class="pud-card pud-skel" style="height:300px"></div>';
 		const kpiEl = this.wrapper.querySelector('[data-role="top-kpis"]');
@@ -875,6 +908,9 @@ class PurchaseUserDashboard {
 
 		// PO Converted (mr_completed) is not shown as a number card; its data is still used by the line item table
 		const cards = (data.cards || []).filter((c) => c.id !== "mr_completed");
+		// card title renamed on the page too, so it shows before the server reloads its code
+		const RENAMED = { po_pending: __("Pending MR"), pr_pending: __("Pending PO"), pi_pending: __("Pending PI") };
+		cards.forEach((c) => { if (RENAMED[c.id]) c.title = RENAMED[c.id]; });
 		const stageColors = {
 			po_pending: "var(--pud-accent-steel)",
 			mr_completed: "var(--pud-accent-moss)",
@@ -920,7 +956,7 @@ class PurchaseUserDashboard {
 						<span class="pud-kpi-line-item-val">${lineItemCount}</span>
 					</div>
 					<div class="pud-kpi-footer">
-						<div class="pud-kpi-sub">${Number(c.total_item_qty || 0).toLocaleString()} ${__("Total Qty")}</div>
+						${this.qty_by_uom_html(c)}
 						${deltaHtml}
 					</div>
 				</div>
@@ -928,6 +964,20 @@ class PurchaseUserDashboard {
 		}).join("");
 
 		this.animate_values(el);
+	}
+
+	// Qty per Stock UOM (Pending PO: stock_qty of pending lines; Pending MR: pending stock qty), every UOM as a small chip ("33,205 Millimeter", "7,727 Nos", ...).
+	// One total across Nos, Kg and Millimeter is meaningless, so it is only used as a fallback.
+	qty_by_uom_html(c) {
+		const list = Array.isArray(c.qty_by_uom) ? c.qty_by_uom : null;
+		const fmt = (v) => Number(v || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+		if (!list) return `<div class="pud-kpi-sub">${fmt(c.total_item_qty)} ${__("Total Qty")}</div>`;
+		if (!list.length) return `<div class="pud-kpi-sub">${__("No pending qty")}</div>`;
+		const esc = frappe.utils.escape_html;
+		const tip = c.id === "pr_pending" ? __("Stock Qty (stock_qty) of the pending PO lines") : __("Pending qty in Stock UOM");
+		return `<div class="pud-uom-chips" title="${esc(tip)}">
+			${list.map((r) => `<span class="pud-uom-chip"><b>${fmt(r.qty)}</b> ${esc(r.uom)}</span>`).join("")}
+		</div>`;
 	}
 
 	render_kpi_delta(current, previous) {
@@ -960,6 +1010,11 @@ class PurchaseUserDashboard {
 	pud_money(value) {
 		const n = Number(value || 0);
 		return "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+	}
+
+	pud_lakh(value) {
+		const l = Number(value || 0) / 1e5;
+		return `₹${l.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${__("Lakh")}`;
 	}
 
 	// Same Period / Branch / Created By filters the dashboard uses, for Purchase Order list links
@@ -1014,11 +1069,15 @@ class PurchaseUserDashboard {
 				color: otdColor,
 				value: m.due_count ? `${otdPct}%` : "—",
 				badge: __("On Time"),
-				lineLabel: __("POs Delivered On Time"),
+				extraRows: [
+					{ label: __("Received Late"), val: Number(m.late_received_count || 0).toLocaleString(), title: __("Fully received, but part of the qty came after the line's Required By date") },
+					{ label: __("Not Received, Overdue"), val: Number(m.not_received_count || 0).toLocaleString(), title: __("Required By date has passed and the line is not fully received") },
+				],
+				lineLabel: __("PO Lines On Time"),
 				lineVal: `${Number(m.on_time_count || 0).toLocaleString()} / ${Number(m.due_count || 0).toLocaleString()}`,
-				sub: `${Number(m.late_count || 0).toLocaleString()} ${__("Late / Not Received")}`,
+				sub: __("Line-wise · {0} POs", [Number(m.due_po_count || 0).toLocaleString()]),
 				delta: otdDelta,
-				title_attr: __("Fully received POs whose last Purchase Receipt is on or before the Required By date, out of POs that are fully received or past their Required By date (Closed and On Hold excluded)."),
+				title_attr: __("Line-wise: a PO line is on time when the qty on Purchase Receipts posted on or before the line's Required By date covers the full line qty. Counted out of lines that are fully received or past their Required By date (Closed and On Hold POs left out)."),
 			},
 			{
 				key: "total_value",
@@ -1027,7 +1086,10 @@ class PurchaseUserDashboard {
 				color: "var(--pud-accent-amber)",
 				value: this.pud_money(m.total_net_value),
 				badge: __("Net Value"),
-				extraRows: [{ label: __("Average PO Value"), val: this.pud_money(m.avg_po_value), title: __("Total PO Net Value divided by the number of submitted Purchase Orders.") }],
+				extraRows: [
+					{ label: __("In Lakh"), val: this.pud_lakh(m.total_net_value), title: __("Total PO Net Value in Lakh (1 Lakh = ₹1,00,000)") },
+					{ label: __("Average PO Value"), val: this.pud_money(m.avg_po_value), title: __("Total PO Net Value divided by the number of submitted Purchase Orders.") },
+				],
 				lineLabel: __("Submitted POs"),
 				lineVal: Number(m.po_count || 0).toLocaleString(),
 				sub: __("Net total, before taxes"),
@@ -1068,12 +1130,180 @@ class PurchaseUserDashboard {
 		`).join("");
 	}
 
+	// ------------------------------------------------------- Extra cards
+	// Active Suppliers, PO Approval TAT, MR to PR TAT, MR Status, PO Status
+	mr_list_filters(base = {}) {
+		const opts = { material_request_type: "Purchase", ...base };
+		if (this.filters.from_date && this.filters.to_date) {
+			opts.transaction_date = ["between", [this.filters.from_date, this.filters.to_date]];
+		}
+		if (this.filters.branch) opts.branch = this.filters.branch;
+		return opts;
+	}
+
+	render_extra_kpis(data) {
+		const el = this.wrapper.querySelector('[data-role="extra-kpis"]');
+		if (!el) return;
+		const x = data.extra_metrics || {};
+		const esc = frappe.utils.escape_html;
+		const num = (v) => Number(v || 0).toLocaleString();
+		const days = (v) => (v == null ? "—" : `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${__("Days")}`);
+		const link = (doctype, filters) => esc(JSON.stringify({ doctype, filters }));
+		const po = (extra) => this.po_list_filters(extra);
+		const mr = (extra) => this.mr_list_filters(extra);
+
+		const s = x.suppliers || {};
+		const ms = x.mr_status || {};
+		const ps = x.po_status || {};
+		const mp = x.mr_to_pr_tat || {};
+		const pa = x.po_approval_tat || {};
+
+		const tiles = [
+			{
+				first: true, title: __("Active Suppliers"), icon: "building", color: "var(--pud-accent-teal)",
+				value: num(s.total), badge: __("Total"),
+				list: link("Supplier", { disabled: 0 }),
+				rows: [
+					{ label: __("Ordered in Period"), val: num(s.ordered), title: __("Suppliers on submitted Purchase Orders in the selected period") },
+					{ label: __("Added in Period"), val: num(s.new) },
+				],
+				sub: __("{0} disabled", [num(s.disabled)]),
+				title_attr: __("Suppliers that are not disabled. The total does not change with the filters."),
+			},
+			{
+				title: __("PO Approval TAT"), icon: "checkCircle", color: "var(--pud-accent-violet)",
+				value: days(pa.avg_days), badge: __("Average"),
+				rows: [
+					{ label: __("Checking"), val: days(pa.checking_avg_days), title: __("Checking Pending to Approval Pending") },
+					{ label: __("Approval"), val: days(pa.approval_avg_days), title: __("Approval Pending to Approved") },
+				],
+				sub: __("{0} POs approved · median {1}", [num(pa.count), days(pa.median_days)]),
+				title_attr: __("Average days from PO created to Approved, from the PO workflow log, for submitted POs in the period."),
+			},
+			{
+				title: __("MR to PR TAT"), icon: "activity", color: "var(--pud-accent-amber)",
+				value: days(mp.avg_days), badge: __("Average"),
+				rows: [
+					{ label: __("MR to First Receipt"), val: days(mp.first_receipt_avg_days), title: __("One value per Material Request: its first Purchase Receipt") },
+					{ label: __("Median"), val: days(mp.median_days) },
+				],
+				sub: __("{0} receipts · {1} MRs", [num(mp.pairs), num(mp.mr_count)]),
+				title_attr: __("Average days from Material Request created to Purchase Receipt posted, one value per MR and receipt pair, for MRs dated in the period."),
+			},
+			{
+				first: true, title: __("Material Request Status"), icon: "fileText", color: "var(--pud-accent-steel)",
+				value: num((ms.draft || 0) + (ms.pending || 0) + (ms.partially_ordered || 0)), badge: __("Open MRs"),
+				list: link("Material Request", mr({ docstatus: ["!=", 2], status: ["in", ["Draft", "Pending", "Partially Ordered"]] })),
+				rows: [
+					{ label: __("Draft"), val: num(ms.draft), list: link("Material Request", mr({ docstatus: 0 })) },
+					{ label: __("Pending"), val: num(ms.pending), list: link("Material Request", mr({ docstatus: 1, status: "Pending" })) },
+					{ label: __("Partially Ordered"), val: num(ms.partially_ordered), list: link("Material Request", mr({ docstatus: 1, status: "Partially Ordered" })) },
+				],
+				sub: __("Purchase type · click a row to open"),
+				title_attr: __("Purchase Material Requests in the period: Draft (not submitted), Pending (nothing ordered yet), Partially Ordered."),
+			},
+			{
+				first: true, title: __("Purchase Order Status"), icon: "package", color: "var(--pud-accent-rust)",
+				value: num((ps.draft || 0) + (ps.to_receive || 0) + (ps.to_receive_and_bill || 0)), badge: __("Open POs"),
+				list: link("Purchase Order", po({ status: ["in", ["Draft", "To Receive", "To Receive and Bill"]] })),
+				rows: [
+					{ label: __("Draft"), val: num(ps.draft), list: link("Purchase Order", po({ docstatus: 0 })),
+						title: __("{0} Draft · {1} Checking Pending · {2} Approval Pending", [num(ps.draft_new), num(ps.checking_pending), num(ps.approval_pending)]) },
+					{ label: __("To Receive"), val: num(ps.to_receive), list: link("Purchase Order", po({ docstatus: 1, status: "To Receive" })) },
+					{ label: __("To Receive and Bill"), val: num(ps.to_receive_and_bill), list: link("Purchase Order", po({ docstatus: 1, status: "To Receive and Bill" })) },
+				],
+				sub: __("Draft: {0} in checking, {1} in approval", [num(ps.checking_pending), num(ps.approval_pending)]),
+				title_attr: __("Purchase Orders in the period by status."),
+			},
+		];
+
+		// Active Suppliers, MR Status, PO Status lead the grid; the TAT cards follow the PO value cards
+		const order = [__("Active Suppliers"), __("Material Request Status"), __("Purchase Order Status")];
+		const firstTiles = tiles.filter((t) => t.first).sort((a, b) => order.indexOf(a.title) - order.indexOf(b.title));
+		const firstEl = this.wrapper.querySelector('[data-role="extra-kpis-first"]');
+		if (firstEl) firstEl.innerHTML = firstTiles.map((t) => this.extra_tile_html(t)).join("");
+		el.innerHTML = tiles.filter((t) => !t.first).map((t) => this.extra_tile_html(t)).join("");
+	}
+
+	extra_tile_html(t) {
+		const esc = frappe.utils.escape_html;
+		return `
+			<div class="pud-kpi-card pud-extra-kpi-card" style="--kpi-accent:${t.color}" title="${esc(t.title_attr || "")}">
+				<div class="pud-kpi-top">
+					<div class="pud-kpi-top-left">
+						<div class="pud-kpi-icon" style="color:${t.color}">${pud_icon(t.icon)}</div>
+						<div class="pud-kpi-label">${esc(t.title)}</div>
+					</div>
+					${t.list ? `<button type="button" class="pud-kpi-list-btn" title="${__("Open in List View")}" data-xlist="${t.list}">
+						${pud_icon("externalLink")} <span>${__("List")}</span>
+					</button>` : ""}
+				</div>
+				<div class="pud-kpi-main">
+					<div class="pud-kpi-value pud-po-kpi-value" style="color:${t.color}">${t.value}</div>
+					<div class="pud-kpi-doc-badge">${t.badge}</div>
+				</div>
+				${t.rows.map((r) => `
+				<div class="pud-kpi-line-item-row ${r.list ? "pud-xlist-row" : ""}" ${r.list ? `data-xlist="${r.list}" role="button" tabindex="0"` : ""} title="${esc(r.title || "")}">
+					<span class="pud-kpi-line-item-label">${r.label}:</span>
+					<span class="pud-kpi-line-item-val">${r.val}</span>
+				</div>`).join("")}
+				<div class="pud-kpi-footer">
+					<div class="pud-kpi-sub">${t.sub}</div>
+				</div>
+			</div>
+		`;
+	}
+
+	// ------------------------------------------------------- PO Trend (month-wise value)
+	pud_short_money(value) {
+		const n = Number(value || 0);
+		if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+		if (Math.abs(n) >= 1e5) return `₹${(n / 1e5).toFixed(1)} L`;
+		return this.pud_money(n);
+	}
+
+	render_po_trend(data) {
+		const el = this.wrapper.querySelector('[data-role="po-trend-chart"]');
+		if (!el) return;
+		const months = (data.extra_metrics || {}).po_trend || [];
+		const subEl = this.wrapper.querySelector('[data-role="po-trend-sub"]');
+		if (subEl && months.length) {
+			const total = months.reduce((a, m) => a + (m.value || 0), 0);
+			subEl.textContent = __("Net value of submitted Purchase Orders, last 12 months up to {0} · total {1}", [
+				months[months.length - 1].label, this.pud_short_money(total)]);
+		}
+		if (!months.some((m) => m.value)) {
+			el.innerHTML = `<div class="pud-empty-state"><div class="pud-empty-text">${__("No Purchase Orders in the last 12 months.")}</div></div>`;
+			return;
+		}
+		el.innerHTML = "";
+		const counts = {};
+		months.forEach((m) => { counts[m.label] = m.count; });
+		this.po_trend_chart = new frappe.Chart(el, {
+			type: "bar",
+			height: 280,
+			data: {
+				labels: months.map((m) => m.label),
+				datasets: [{ name: __("PO Value"), values: months.map((m) => Math.round(m.value)) }],
+			},
+			colors: ["#2f6feb"],
+			barOptions: { spaceRatio: 0.45 },
+			axisOptions: { xIsSeries: true, numberFormatter: (v) => this.pud_short_money(v) },
+			tooltipOptions: {
+				formatTooltipX: (label) => `${label} · ${__("{0} POs", [Number(counts[label] || 0).toLocaleString()])}`,
+				formatTooltipY: (v) => this.pud_money(v),
+			},
+		});
+	}
+
 	// ------------------------------------------------------- PO Workflow Status
 	render_po_workflow(data) {
 		const el = this.wrapper.querySelector("[data-po-workflow]");
 		if (!el) return;
 
-		const rows = Array.isArray(data.po_workflow_status) ? data.po_workflow_status : [];
+		// highest PO count first; net value breaks ties
+		const rows = (Array.isArray(data.po_workflow_status) ? [...data.po_workflow_status] : [])
+			.sort((a, b) => (b.count || 0) - (a.count || 0) || (b.net_value || 0) - (a.net_value || 0));
 		if (!rows.length) {
 			el.innerHTML = `<div class="pud-card"><div class="pud-empty-state"><div class="pud-empty-icon">${pud_icon("inbox")}</div><div class="pud-empty-text">${__("No Purchase Orders in this period.")}</div></div></div>`;
 			return;
@@ -1094,19 +1324,16 @@ class PurchaseUserDashboard {
 					<div class="pud-wf-list">
 						<div class="pud-wf-list-head">
 							<span class="pud-wf-col-name">${__("Workflow Status")}</span>
-							<span class="pud-wf-col-bar"></span>
 							<span class="pud-wf-col-num">${__("POs")}</span>
 							<span class="pud-wf-col-num">${__("Share")}</span>
 							<span class="pud-wf-col-amt">${__("Net Value")}</span>
 						</div>
 						${rows.map((r, i) => {
 							const color = palette[i % palette.length];
-							const pct = Math.round(((r.count || 0) / maxCount) * 100);
 							const share = Math.round(((r.count || 0) / totalCount) * 100);
 							return `
 								<div class="pud-row pud-wf-row" data-po-workflow-state="${frappe.utils.escape_html(r.workflow_state)}" data-state-field="${stateField}" title="${__("Open in List View")}">
 									<span class="pud-wf-col-name"><i class="pud-legend-dot" style="background:${color}"></i>${frappe.utils.escape_html(__(r.workflow_state))}</span>
-									<span class="pud-wf-col-bar pud-row-bar-wrap"><span class="pud-row-bar" style="--accent:${color};width:${pct}%"></span></span>
 									<span class="pud-wf-col-num pud-row-count">${Number(r.count || 0).toLocaleString()}</span>
 									<span class="pud-wf-col-num pud-period-share">${share}%</span>
 									<span class="pud-wf-col-amt">${this.pud_money(r.net_value)}</span>
@@ -1115,7 +1342,6 @@ class PurchaseUserDashboard {
 						}).join("")}
 						<div class="pud-wf-total">
 							<span class="pud-wf-col-name">${__("Total")}</span>
-							<span class="pud-wf-col-bar"></span>
 							<span class="pud-wf-col-num">${totalCount.toLocaleString()}</span>
 							<span class="pud-wf-col-num">100%</span>
 							<span class="pud-wf-col-amt">${this.pud_money(totalValue)}</span>
@@ -1470,7 +1696,8 @@ class PurchaseUserDashboard {
 			map[key].net_value += Number(r.net_value || 0);
 			map[key].pos.push(r);
 		});
-		return Object.values(map).sort((a, b) => b.count - a.count || b.net_value - a.net_value);
+		// highest PO value first; PO count breaks ties
+		return Object.values(map).sort((a, b) => b.net_value - a.net_value || b.count - a.count);
 	}
 
 	toggle_creator_detail(creatorRow) {
@@ -1495,11 +1722,11 @@ class PurchaseUserDashboard {
 		if (!groups.length) {
 			return `<div class="pud-empty-state"><div class="pud-empty-text">${__("No Purchase Orders for this creator in the period.")}</div></div>`;
 		}
-		const max = Math.max(...groups.map((g) => g.count), 1);
+		const max = Math.max(...groups.map((g) => g.net_value), 1);
 		const owner = frappe.utils.escape_html(creator || "");
 
 		const rowsHtml = groups.map((g) => {
-			const pct = Math.round((g.count / max) * 100);
+			const pct = Math.round((Math.max(g.net_value, 0) / max) * 100);
 			const shown = g.pos.slice(0, 25);
 			return `
 				<div class="pud-sup-group">
@@ -1508,7 +1735,7 @@ class PurchaseUserDashboard {
 						<span class="pud-avatar" style="--accent:var(--pud-accent-amber)">${this.initials(g.supplier_name)}</span>
 						<span class="pud-row-name" title="${frappe.utils.escape_html(g.supplier_name)}">${frappe.utils.escape_html(g.supplier_name)}</span>
 						<span class="pud-row-bar-wrap"><span class="pud-row-bar" style="--accent:var(--pud-accent-amber);width:${pct}%"></span></span>
-						<span class="pud-row-count">${g.count} ${__("POs")} <small class="pud-sup-amt">(${this.pud_money(g.net_value)})</small></span>
+						<span class="pud-row-count">${this.pud_money(g.net_value)} <small class="pud-sup-amt">(${g.count} ${__("POs")})</small></span>
 					</div>
 					<div class="pud-sup-detail" style="display:none;">
 						<table class="pud-sup-table">
@@ -1554,7 +1781,7 @@ class PurchaseUserDashboard {
 		this.supplier_groups = groups;
 		const creator = this.supplier_creator || null;
 		const creatorName = creator ? this.resolve_user_label(creator) : "";
-		const max = Math.max(...groups.map((g) => g.count), 1);
+		const max = Math.max(...groups.map((g) => g.net_value), 1);
 		const totalPOs = groups.reduce((s, g) => s + g.count, 0);
 		const totalValue = groups.reduce((s, g) => s + g.net_value, 0);
 
@@ -1563,7 +1790,7 @@ class PurchaseUserDashboard {
 			: __("All creators · {0} POs · {1}. Click a creator on the left, or a supplier below, to drill down.", [totalPOs, this.pud_money(totalValue)]);
 
 		const rowsHtml = groups.map((g, i) => {
-			const pct = Math.round((g.count / max) * 100);
+			const pct = Math.round((Math.max(g.net_value, 0) / max) * 100);
 			const extra = i >= 5 ? " pud-sup-extra" : "";
 			const shown = g.pos.slice(0, 25);
 			return `
@@ -1573,7 +1800,7 @@ class PurchaseUserDashboard {
 						<span class="pud-avatar" style="--accent:var(--pud-accent-amber)">${this.initials(g.supplier_name)}</span>
 						<span class="pud-row-name" title="${frappe.utils.escape_html(g.supplier_name)}">${frappe.utils.escape_html(g.supplier_name)}</span>
 						<span class="pud-row-bar-wrap"><span class="pud-row-bar" style="--accent:var(--pud-accent-amber);width:${pct}%"></span></span>
-						<span class="pud-row-count">${g.count} ${__("POs")} <small class="pud-sup-amt">(${this.pud_money(g.net_value)})</small></span>
+						<span class="pud-row-count">${this.pud_money(g.net_value)} <small class="pud-sup-amt">(${g.count} ${__("POs")})</small></span>
 					</div>
 					<div class="pud-sup-detail" style="display:none;">
 						<table class="pud-sup-table">
@@ -2977,4 +3204,24 @@ const PUD_CSS = `
 	.pud-sup-detail { padding-left: 0; overflow-x: auto; }
 	.pud-creator-detail { margin-left: 0; }
 }
+
+/* ── Extra cards (Active Suppliers, TAT, MR / PO status) ── */
+.pud-xlist-row { cursor: pointer; transition: border-color .15s, background .15s; }
+.pud-xlist-row:hover, .pud-xlist-row:focus-visible { border-color: var(--kpi-accent); outline: none; }
+.pud-xlist-row:hover .pud-kpi-line-item-val { color: var(--kpi-accent); }
+
+/* ── Purchase Order Trend ── */
+.pud-trend-card { padding: var(--pud-space-4) var(--pud-space-5); }
+.pud-trend-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: var(--pud-space-2); }
+.pud-trend-title { font-size: 14px; font-weight: 700; color: var(--pud-ink); }
+.pud-trend-sub { font-size: 12px; color: var(--pud-muted); }
+
+/* ── Pending qty per Stock UOM (chips on the Pending MR / Pending PO cards) ── */
+.pud-uom-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 100%; }
+.pud-uom-chip {
+	font-size: 11px; line-height: 1.3; color: var(--pud-ink-secondary);
+	padding: 2px 7px; border-radius: 6px;
+	background: var(--pud-surface-2); border: 1px solid var(--pud-border); white-space: nowrap;
+}
+.pud-uom-chip b { color: var(--pud-ink); font-weight: 700; }
 `;

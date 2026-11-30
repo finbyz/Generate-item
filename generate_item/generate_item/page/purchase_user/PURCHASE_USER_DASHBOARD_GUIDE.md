@@ -44,7 +44,7 @@ tabPurchase Invoice Item (name: "pii_01")
 
 ## 3. Stage-by-Stage Filtering Logic (`purchase_user.py`)
 
-### Card 1 · MR Pending (`id: "po_pending"`)
+### Card 1 · Pending MR (was "MR Pending") (`id: "po_pending"`)
 * **Parent Doctype**: `Material Request` (`docstatus = 1`, `material_request_type = 'Purchase'`, `status NOT IN ('Stopped', 'Cancelled')`).
 * **Child Table**: `Material Request Item` where `(qty - COALESCE(ordered_qty, 0)) > 0`.
 * **Metric Calculation**:
@@ -66,7 +66,7 @@ tabPurchase Invoice Item (name: "pii_01")
 
 ---
 
-### Card 3 · PR Pending (`id: "pr_pending"`)
+### Card 3 · Pending PO (was "PR Pending") (`id: "pr_pending"`)
 * **Parent Doctype**: `Purchase Order` (`docstatus = 1`, `status NOT IN ('Closed', 'Cancelled', 'Delivered', 'Completed')`).
 * **Child Table**: `Purchase Order Item` where `(qty - COALESCE(received_qty, 0)) > 0`.
 * **Metric Calculation**:
@@ -76,7 +76,7 @@ tabPurchase Invoice Item (name: "pii_01")
 
 ---
 
-### Card 4 · PI Pending (`id: "pi_pending"`)
+### Card 4 · Pending PI (was "PI Pending") (`id: "pi_pending"`)
 * **Parent Doctype**: `Purchase Receipt` (`docstatus = 1`, `is_return = 0`, `status IN ('Partly Billed', 'To Bill', 'Partially Billed')`).
 * **Child Table**: `Purchase Receipt Item` where `(amount - COALESCE(billed_amt, 0)) > 0`.
 * **Metric Calculation**:

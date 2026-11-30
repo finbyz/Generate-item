@@ -585,6 +585,7 @@ def get_dashboard(
     po_workflow_status = _get_po_workflow_status(branch_filter, valid_users, from_date, to_date)
     po_supplier_orders = _get_po_supplier_orders(branch_filter, valid_users, from_date, to_date)
     po_leaderboard = _get_po_creator_leaderboard(branch_filter, valid_users, from_date, to_date)
+    extra_metrics = _get_extra_metrics(branch_filter, valid_users, from_date, to_date)
 
     return {
         "cards": cards,
@@ -594,6 +595,7 @@ def get_dashboard(
         "po_workflow_status": po_workflow_status,
         "po_supplier_orders": po_supplier_orders,
         "po_leaderboard": po_leaderboard,
+        "extra_metrics": extra_metrics,
         "active_filters": {
             "branch": branch_val,
             "users": valid_users,
@@ -698,9 +700,10 @@ def _get_po_metrics(
 ) -> dict[str, Any]:
     """On Time Delivery, Total PO Net Value and Average PO Value for submitted Purchase Orders.
 
-    On Time Delivery: a PO is "due" when its Required By date has passed or it is fully received.
-    It is "on time" when it is fully received and the last Purchase Receipt was posted on or
-    before the PO Required By date (schedule_date).
+    On Time Delivery is line-wise (Purchase Order Item): a line is "due" when its own Required By
+    date (Purchase Order Item.schedule_date) has passed or it is fully received. It is "on time"
+    when the qty on Purchase Receipts posted on or before that date covers the full line qty.
+    Closed and On Hold POs are left out.
     """
     empty = {
         "po_count": 0, "total_net_value": 0.0, "avg_po_value": 0.0,
@@ -724,30 +727,42 @@ def _get_po_metrics(
         po_count = cint(val[0].get("cnt")) if val else 0
         net_total = flt(val[0].get("net_total")) if val else 0.0
 
+        # On Time Delivery, line-wise: each PO Item line against its own Required By date.
+        # A line is due when its Required By date has passed or it is fully received.
+        # It is on time when the qty received on Purchase Receipts posted on or before
+        # its Required By date covers the full line qty (same UOM as the PO line).
         try:
             otd = frappe.db.sql(f"""
                 SELECT
-                    COUNT(po.name) AS due_cnt,
-                    COALESCE(SUM(CASE WHEN po.per_received >= 100
-                        AND pr_last.last_date IS NOT NULL
-                        AND pr_last.last_date <= po.schedule_date THEN 1 ELSE 0 END), 0) AS on_time_cnt
-                FROM `tabPurchase Order` po
-                LEFT JOIN (
-                    SELECT pri.purchase_order, MAX(pr.posting_date) AS last_date
-                    FROM `tabPurchase Receipt Item` pri
-                    INNER JOIN `tabPurchase Receipt` pr ON pr.name = pri.parent AND pr.docstatus = 1
-                    WHERE COALESCE(pri.purchase_order, '') != ''
-                    GROUP BY pri.purchase_order
-                ) pr_last ON pr_last.purchase_order = po.name
-                WHERE {where_sql}
-                    AND po.status NOT IN ('Closed', 'On Hold')
-                    AND po.schedule_date IS NOT NULL
-                    AND (po.per_received >= 100 OR po.schedule_date < %s)
+                    COUNT(*) AS due_cnt,
+                    COALESCE(SUM(l.on_time_qty >= l.qty - 0.0001), 0) AS on_time_cnt,
+                    COALESCE(SUM(l.received_qty >= l.qty - 0.0001 AND l.on_time_qty < l.qty - 0.0001), 0) AS late_received_cnt,
+                    COALESCE(SUM(l.received_qty < l.qty - 0.0001), 0) AS not_received_cnt,
+                    COUNT(DISTINCT l.po) AS po_cnt
+                FROM (
+                    SELECT
+                        po.name AS po, poi.qty, poi.received_qty,
+                        COALESCE(SUM(CASE WHEN pr.posting_date <= poi.schedule_date THEN pri.received_qty ELSE 0 END), 0) AS on_time_qty
+                    FROM `tabPurchase Order` po
+                    INNER JOIN `tabPurchase Order Item` poi ON poi.parent = po.name AND poi.parenttype = 'Purchase Order'
+                    LEFT JOIN `tabPurchase Receipt Item` pri ON pri.purchase_order_item = poi.name AND pri.docstatus = 1
+                    LEFT JOIN `tabPurchase Receipt` pr ON pr.name = pri.parent AND pr.docstatus = 1
+                    WHERE {where_sql}
+                        AND po.status NOT IN ('Closed', 'On Hold')
+                        AND poi.schedule_date IS NOT NULL
+                        AND poi.qty > 0
+                        AND (poi.received_qty >= poi.qty - 0.0001 OR poi.schedule_date < %s)
+                    GROUP BY poi.name, po.name, poi.qty, poi.received_qty
+                ) l
             """, params + [nowdate()], as_dict=True)
         except Exception:
+            frappe.log_error(title="Purchase User Dashboard: On Time Delivery")
             otd = []
         due_cnt = cint(otd[0].get("due_cnt")) if otd else 0
         on_time_cnt = cint(otd[0].get("on_time_cnt")) if otd else 0
+        late_received_cnt = cint(otd[0].get("late_received_cnt")) if otd else 0
+        not_received_cnt = cint(otd[0].get("not_received_cnt")) if otd else 0
+        due_po_cnt = cint(otd[0].get("po_cnt")) if otd else 0
 
         return {
             "po_count": po_count,
@@ -756,12 +771,247 @@ def _get_po_metrics(
             "on_time_count": on_time_cnt,
             "due_count": due_cnt,
             "late_count": max(due_cnt - on_time_cnt, 0),
+            "late_received_count": late_received_cnt,
+            "not_received_count": not_received_cnt,
+            "due_po_count": due_po_cnt,
             "on_time_pct": round((on_time_cnt / due_cnt) * 100, 1) if due_cnt else 0.0,
         }
 
     result = _compute(from_date, to_date)
     result["previous"] = _compute(prev_from_date, prev_to_date) if (prev_from_date or prev_to_date) else None
     return result
+
+
+# ------------------------------------------------------------------ extra cards
+# Active Suppliers, MR status, PO status, MR to PR TAT, PO Approval TAT and the
+# month-wise PO value trend. Same Period / Branch filters as the other cards.
+# The User (Created By) filter applies to Purchase Orders only; Material Request
+# figures ignore it, like the MR Pending card.
+
+
+def _where_any_docstatus(alias, date_field, from_date, to_date, users, branch_filter):
+    """_build_sql_where without its fixed `docstatus = 1` clause (drafts are needed here)."""
+    where_sql, params = _build_sql_where(alias, date_field, from_date, to_date, users, branch_filter)
+    return where_sql.replace(f"{alias}.docstatus = 1", f"{alias}.docstatus < 2", 1), params
+
+
+def _avg_days(hours: list[float]) -> float | None:
+    return round(sum(hours) / len(hours) / 24, 1) if hours else None
+
+
+def _median_days(hours: list[float]) -> float | None:
+    if not hours:
+        return None
+    s = sorted(hours)
+    mid = len(s) // 2
+    value = s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
+    return round(value / 24, 1)
+
+
+def _get_extra_metrics(branch_filter: Any, users: list[str], from_date: str | None, to_date: str | None) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, fn in (
+        ("suppliers", lambda: _get_active_suppliers(branch_filter, users, from_date, to_date)),
+        ("mr_status", lambda: _get_mr_status_counts(branch_filter, from_date, to_date)),
+        ("po_status", lambda: _get_po_status_counts(branch_filter, users, from_date, to_date)),
+        ("mr_to_pr_tat", lambda: _get_mr_to_pr_tat(branch_filter, from_date, to_date)),
+        ("po_approval_tat", lambda: _get_po_approval_tat(branch_filter, users, from_date, to_date)),
+        ("po_trend", lambda: _get_po_value_trend(branch_filter, users, to_date)),
+    ):
+        try:
+            out[key] = fn()
+        except Exception:
+            frappe.log_error(title=f"Purchase User Dashboard: {key}")
+            out[key] = None
+    return out
+
+
+def _get_active_suppliers(branch_filter, users, from_date, to_date) -> dict[str, Any]:
+    """Total = enabled suppliers (not disabled), not limited by the filters."""
+    if not frappe.has_permission("Supplier", "read"):
+        return {"total": 0, "ordered": 0, "new": 0, "disabled": 0}
+    total = frappe.db.count("Supplier", {"disabled": 0})
+    disabled = frappe.db.count("Supplier", {"disabled": 1})
+    new = frappe.db.sql(
+        "SELECT COUNT(*) FROM `tabSupplier` WHERE disabled = 0 AND DATE(creation) BETWEEN %s AND %s",
+        (from_date, to_date),
+    )[0][0]
+    where_sql, params = _build_sql_where("po", "transaction_date", from_date, to_date, users, branch_filter)
+    ordered = frappe.db.sql(
+        f"SELECT COUNT(DISTINCT po.supplier) FROM `tabPurchase Order` po WHERE {where_sql}", params
+    )[0][0]
+    return {"total": cint(total), "ordered": cint(ordered), "new": cint(new), "disabled": cint(disabled)}
+
+
+def _get_mr_status_counts(branch_filter, from_date, to_date) -> dict[str, Any]:
+    """Purchase Material Requests by status: Draft, Pending (nothing ordered), Partially Ordered."""
+    where_sql, params = _where_any_docstatus("mr", "transaction_date", from_date, to_date, None, branch_filter)
+    rows = frappe.db.sql(
+        f"""
+        SELECT
+            SUM(mr.docstatus = 0) AS draft,
+            SUM(mr.docstatus = 1 AND mr.status = 'Pending') AS pending,
+            SUM(mr.docstatus = 1 AND mr.status = 'Partially Ordered') AS partially_ordered
+        FROM `tabMaterial Request` mr
+        WHERE {where_sql} AND mr.material_request_type = 'Purchase'
+        """,
+        params,
+        as_dict=True,
+    )
+    r = rows[0] if rows else {}
+    return {k: cint(r.get(k)) for k in ("draft", "pending", "partially_ordered")}
+
+
+def _get_po_status_counts(branch_filter, users, from_date, to_date) -> dict[str, Any]:
+    """Purchase Orders in Draft (split by workflow state), To Receive, To Receive and Bill."""
+    where_sql, params = _where_any_docstatus("po", "transaction_date", from_date, to_date, users, branch_filter)
+    has_wf = _has_field("Purchase Order", "workflow_state")
+    wf = "COALESCE(po.workflow_state, 'Draft')" if has_wf else "'Draft'"
+    rows = frappe.db.sql(
+        f"""
+        SELECT
+            SUM(po.docstatus = 0) AS draft,
+            SUM(po.docstatus = 0 AND {wf} = 'Draft') AS draft_new,
+            SUM(po.docstatus = 0 AND {wf} = 'Checking Pending') AS checking_pending,
+            SUM(po.docstatus = 0 AND {wf} = 'Approval Pending') AS approval_pending,
+            SUM(po.docstatus = 1 AND po.status = 'To Receive') AS to_receive,
+            SUM(po.docstatus = 1 AND po.status = 'To Receive and Bill') AS to_receive_and_bill
+        FROM `tabPurchase Order` po
+        WHERE {where_sql}
+        """,
+        params,
+        as_dict=True,
+    )
+    r = rows[0] if rows else {}
+    keys = ("draft", "draft_new", "checking_pending", "approval_pending", "to_receive", "to_receive_and_bill")
+    return {k: cint(r.get(k)) for k in keys}
+
+
+def _get_mr_to_pr_tat(branch_filter, from_date, to_date) -> dict[str, Any]:
+    """Days from Material Request creation to Purchase Receipt posting.
+
+    One value per Material Request + Purchase Receipt pair (Purchase Receipt Item.material_request),
+    same as the Procurement Dashboard Turnaround card. Receipts dated before the MR are skipped.
+    """
+    where_sql, params = _build_sql_where("mr", "transaction_date", from_date, to_date, None, branch_filter)
+    pairs = frappe.db.sql(
+        f"""
+        SELECT mr.name AS mr, TIMESTAMPDIFF(SECOND, mr.creation,
+                TIMESTAMP(pr.posting_date, COALESCE(pr.posting_time, '00:00:00'))) / 3600 AS hours
+        FROM `tabMaterial Request` mr
+        INNER JOIN `tabPurchase Receipt Item` pri ON pri.material_request = mr.name
+        INNER JOIN `tabPurchase Receipt` pr ON pr.name = pri.parent AND pr.docstatus = 1
+        WHERE {where_sql} AND mr.material_request_type = 'Purchase'
+        GROUP BY mr.name, pr.name
+        """,
+        params,
+        as_dict=True,
+    )
+    hours = [flt(p.hours) for p in pairs if p.hours is not None and flt(p.hours) >= 0]
+    first: dict[str, float] = {}
+    for p in pairs:
+        if p.hours is not None and flt(p.hours) >= 0:
+            first[p.mr] = min(first.get(p.mr, flt(p.hours)), flt(p.hours))
+    return {
+        "avg_days": _avg_days(hours),
+        "median_days": _median_days(hours),
+        "first_receipt_avg_days": _avg_days(list(first.values())),
+        "pairs": len(hours),
+        "mr_count": len(first),
+    }
+
+
+def _get_po_approval_tat(branch_filter, users, from_date, to_date) -> dict[str, Any]:
+    """Days from PO created to Approved, from the workflow log (State Change).
+
+    Also the checking time (Checking Pending to Approval Pending) and approval time
+    (Approval Pending to Approved). The first Approved entry is used.
+    """
+    where_sql, params = _build_sql_where("po", "transaction_date", from_date, to_date, users, branch_filter)
+    pos = frappe.db.sql(f"SELECT po.name, po.creation FROM `tabPurchase Order` po WHERE {where_sql}", params, as_dict=True)
+    empty = {"avg_days": None, "median_days": None, "checking_avg_days": None, "approval_avg_days": None, "count": 0, "po_count": len(pos)}
+    if not pos or not _doctype_exists("State Change"):
+        return empty
+    trails: dict[str, list] = {}
+    names = [p.name for p in pos]
+    for i in range(0, len(names), 1000):
+        for name, state, time in frappe.db.sql(
+            """
+            SELECT sc.document_name, sci.workflow_state, sci.modification_time
+            FROM `tabState Change` sc
+            JOIN `tabState Change Items` sci ON sci.parent = sc.name
+            WHERE sc.doctype_name = 'Purchase Order' AND sc.document_name IN %(names)s
+                AND sci.workflow_state IS NOT NULL AND sci.modification_time IS NOT NULL
+            ORDER BY sc.document_name, sci.modification_time, sci.idx
+            """,
+            {"names": tuple(names[i:i + 1000])},
+        ):
+            trails.setdefault(name, []).append((state, frappe.utils.get_datetime(time)))
+
+    def first(trail, state, before=None):
+        return next((t for s, t in trail if s == state and (before is None or t <= before)), None)
+
+    def last(trail, state, before):
+        hits = [t for s, t in trail if s == state and t <= before]
+        return hits[-1] if hits else None
+
+    def hrs(a, b):
+        if not a or not b:
+            return None
+        h = (b - a).total_seconds() / 3600
+        return h if h >= 0 else None
+
+    total, checking, approval = [], [], []
+    for p in pos:
+        trail = trails.get(p.name, [])
+        approved = first(trail, "Approved")
+        if not approved:
+            continue
+        sent = last(trail, "Checking Pending", approved)
+        checked = last(trail, "Approval Pending", approved)
+        for bucket, value in ((total, hrs(frappe.utils.get_datetime(p.creation), approved)),
+                              (checking, hrs(sent, checked)), (approval, hrs(checked, approved))):
+            if value is not None:
+                bucket.append(value)
+    return {
+        "avg_days": _avg_days(total),
+        "median_days": _median_days(total),
+        "checking_avg_days": _avg_days(checking),
+        "approval_avg_days": _avg_days(approval),
+        "count": len(total),
+        "po_count": len(pos),
+    }
+
+
+def _get_po_value_trend(branch_filter, users, to_date) -> list[dict[str, Any]]:
+    """Net value of submitted Purchase Orders per month, for the 12 months ending at to_date."""
+    end = getdate(to_date or nowdate())
+    start = frappe.utils.get_first_day(frappe.utils.add_months(end, -11))
+    where_sql, params = _build_sql_where("po", "transaction_date", str(start), str(end), users, branch_filter)
+    rows = frappe.db.sql(
+        f"""
+        SELECT DATE_FORMAT(po.transaction_date, '%%Y-%%m') AS month,
+            COALESCE(SUM(po.base_net_total), 0) AS value, COUNT(po.name) AS cnt
+        FROM `tabPurchase Order` po
+        WHERE {where_sql}
+        GROUP BY month
+        """,
+        params,
+        as_dict=True,
+    )
+    by_month = {r.month: r for r in rows}
+    out = []
+    for i in range(12):
+        d = frappe.utils.add_months(start, i)
+        key = d.strftime("%Y-%m")
+        r = by_month.get(key)
+        out.append({
+            "month": key,
+            "label": d.strftime("%b %Y"),
+            "value": round(flt(r.value), 2) if r else 0.0,
+            "count": cint(r.cnt) if r else 0,
+        })
+    return out
 
 
 PO_WORKFLOW_ORDER = ("Draft", "Checking Pending", "Approval Pending", "Approved")
@@ -1204,14 +1454,16 @@ def _get_po_pending_card(
     prev_from_date: str | None = None,
     prev_to_date: str | None = None,
 ) -> dict[str, Any]:
-    """Card 1: MR Pending
+    """Card 1: Pending MR (was "MR Pending")
     Special Rule: Branch filter applies, User filter MUST NOT apply.
     Document count: Submitted Purchase Material Requests having pending items.
-    Line Item count: Child line items with pending remaining quantity (qty - ordered_qty > 0)
+    Line Item count: lines not fully ordered, in Stock UOM (stock_qty - ordered_qty > 0;
+    ERPNext keeps Material Request Item.ordered_qty in Stock UOM).
+    Total Qty: pending Stock UOM qty, also split per Stock UOM (qty_by_uom).
     """
     doctype = "Material Request"
     empty_res = {
-        "id": "po_pending", "title": _("MR Pending"), "doctype": doctype,
+        "id": "po_pending", "title": _("Pending MR"), "doctype": doctype,
         "count": 0, "previous_count": 0, "delta": _calculate_delta(0, 0),
         "line_item_count": 0, "previous_line_item_count": 0, "line_item_delta": _calculate_delta(0, 0),
         "line_items_label": _("Line Items Pending"),
@@ -1232,7 +1484,7 @@ def _get_po_pending_card(
         SELECT COUNT(DISTINCT mr.name) AS cnt
         FROM `tabMaterial Request` mr
         INNER JOIN `tabMaterial Request Item` mri ON mr.name = mri.parent AND mri.parenttype = 'Material Request'
-        WHERE {where_sql} AND (mri.qty - COALESCE(mri.ordered_qty, 0)) > 0
+        WHERE {where_sql} AND (mri.stock_qty - COALESCE(mri.ordered_qty, 0)) > 0.001
     """
     doc_count_res = frappe.db.sql(doc_sql, params, as_dict=True)
     doc_count = cint(doc_count_res[0].get("cnt")) if doc_count_res else 0
@@ -1240,16 +1492,26 @@ def _get_po_pending_card(
     item_sql = f"""
         SELECT
             COUNT(mri.name) AS line_item_cnt,
-            COALESCE(SUM(mri.qty - COALESCE(mri.ordered_qty, 0)), 0) AS total_qty,
-            COALESCE(SUM((mri.qty - COALESCE(mri.ordered_qty, 0)) * COALESCE(mri.rate, 0)), 0) AS total_amount
+            COALESCE(SUM(GREATEST(mri.stock_qty - COALESCE(mri.ordered_qty, 0), 0)), 0) AS total_qty,
+            COALESCE(SUM(CASE WHEN mri.stock_qty > 0
+                THEN GREATEST(mri.stock_qty - COALESCE(mri.ordered_qty, 0), 0) / mri.stock_qty * COALESCE(mri.amount, 0) ELSE 0 END), 0) AS total_amount
         FROM `tabMaterial Request Item` mri
         INNER JOIN `tabMaterial Request` mr ON mr.name = mri.parent AND mri.parenttype = 'Material Request'
-        WHERE {where_sql} AND (mri.qty - COALESCE(mri.ordered_qty, 0)) > 0
+        WHERE {where_sql} AND (mri.stock_qty - COALESCE(mri.ordered_qty, 0)) > 0.001
     """
     item_res = frappe.db.sql(item_sql, params, as_dict=True)
     line_item_count = cint(item_res[0].get("line_item_cnt")) if item_res else 0
     total_item_qty = flt(item_res[0].get("total_qty")) if item_res else 0.0
     total_item_amount = flt(item_res[0].get("total_amount")) if item_res else 0.0
+    # Pending qty in Stock UOM (Material Request Item.ordered_qty is kept in Stock UOM),
+    # split per UOM: Millimeter bar lengths and Nos cannot be added into one number.
+    qty_by_uom = _qty_by_uom(f"""
+        SELECT mri.stock_uom AS uom, SUM(GREATEST(mri.stock_qty - COALESCE(mri.ordered_qty, 0), 0)) AS qty
+        FROM `tabMaterial Request Item` mri
+        INNER JOIN `tabMaterial Request` mr ON mr.name = mri.parent AND mri.parenttype = 'Material Request'
+        WHERE {where_sql} AND (mri.stock_qty - COALESCE(mri.ordered_qty, 0)) > 0.001
+        GROUP BY mri.stock_uom
+    """, params)
 
     # Previous period (also ignoring user filter)
     prev_doc_count = None
@@ -1261,7 +1523,7 @@ def _get_po_pending_card(
             SELECT COUNT(DISTINCT mr.name) AS cnt
             FROM `tabMaterial Request` mr
             INNER JOIN `tabMaterial Request Item` mri ON mr.name = mri.parent AND mri.parenttype = 'Material Request'
-            WHERE {p_where_sql} AND (mri.qty - COALESCE(mri.ordered_qty, 0)) > 0
+            WHERE {p_where_sql} AND (mri.stock_qty - COALESCE(mri.ordered_qty, 0)) > 0.001
         """
         p_doc_res = frappe.db.sql(p_doc_sql, p_params, as_dict=True)
         prev_doc_count = cint(p_doc_res[0].get("cnt")) if p_doc_res else 0
@@ -1270,14 +1532,14 @@ def _get_po_pending_card(
             SELECT COUNT(mri.name) AS line_item_cnt
             FROM `tabMaterial Request Item` mri
             INNER JOIN `tabMaterial Request` mr ON mr.name = mri.parent AND mri.parenttype = 'Material Request'
-            WHERE {p_where_sql} AND (mri.qty - COALESCE(mri.ordered_qty, 0)) > 0
+            WHERE {p_where_sql} AND (mri.stock_qty - COALESCE(mri.ordered_qty, 0)) > 0.001
         """, p_params, as_dict=True)
         prev_line_item_count = cint(p_item_res[0].get("line_item_cnt")) if p_item_res else 0
 
     delta = _calculate_delta(doc_count, prev_doc_count)
     line_item_delta = _calculate_delta(line_item_count, prev_line_item_count)
-    doc_intensity = _get_card_intensity("Material Request", "Material Request Item", where_sql, params, p_where_sql, p_params, "mr", "mri", extra_item_condition="(mri.qty - COALESCE(mri.ordered_qty, 0)) > 0")
-    item_intensity = _get_card_item_intensity("Material Request", "Material Request Item", where_sql, params, "(mri.qty - COALESCE(mri.ordered_qty, 0)) > 0", p_where_sql, p_params, "mr", "mri")
+    doc_intensity = _get_card_intensity("Material Request", "Material Request Item", where_sql, params, p_where_sql, p_params, "mr", "mri", extra_item_condition="(mri.stock_qty - COALESCE(mri.ordered_qty, 0)) > 0.001")
+    item_intensity = _get_card_item_intensity("Material Request", "Material Request Item", where_sql, params, "(mri.stock_qty - COALESCE(mri.ordered_qty, 0)) > 0.001", p_where_sql, p_params, "mr", "mri")
 
     # Modal inspection records (up to 200 recent Material Requests with pending line items)
     has_branch = _has_field("Material Request", "branch")
@@ -1300,7 +1562,7 @@ def _get_po_pending_card(
             {project_sel}
         FROM `tabMaterial Request` mr
         INNER JOIN `tabMaterial Request Item` mri ON mr.name = mri.parent AND mri.parenttype = 'Material Request'
-        WHERE {where_sql} AND (mri.qty - COALESCE(mri.ordered_qty, 0)) > 0
+        WHERE {where_sql} AND (mri.stock_qty - COALESCE(mri.ordered_qty, 0)) > 0.001
         GROUP BY {group_by_sql}
         ORDER BY mr.transaction_date DESC, mr.name DESC
         LIMIT 200
@@ -1336,7 +1598,7 @@ def _get_po_pending_card(
 
     return {
         "id": "po_pending",
-        "title": _("MR Pending"),
+        "title": _("Pending MR"),
         "doctype": doctype,
         "count": doc_count,
         "previous_count": prev_doc_count,
@@ -1349,6 +1611,7 @@ def _get_po_pending_card(
         "previous_item_count": prev_line_item_count,
         "item_delta": line_item_delta,
         "total_item_qty": round(total_item_qty, 2),
+        "qty_by_uom": qty_by_uom,
         "total_item_amount": round(total_item_amount, 2),
         "color": "clr-cyan",
         "icon": "octicon octicon-file-text",
@@ -1540,6 +1803,24 @@ def _get_mr_completed_card(
     }
 
 
+# Pending receipt for a PO line, in Stock UOM (see _get_pr_pending_card)
+PO_RECEIVED_STOCK_QTY = """COALESCE((SELECT SUM(pri.stock_qty) FROM `tabPurchase Receipt Item` pri
+    WHERE pri.purchase_order_item = poi.name AND pri.docstatus = 1), 0)"""
+PO_PENDING_STOCK_QTY = f"GREATEST(poi.stock_qty - {PO_RECEIVED_STOCK_QTY}, 0)"
+PO_PENDING_COND = f"(poi.stock_qty - {PO_RECEIVED_STOCK_QTY}) > 0.001"
+
+
+def _qty_by_uom(sql: str, params: list[Any]) -> list[dict[str, Any]]:
+    """[{uom, qty}] largest first; adding Nos and Millimeter into one number means nothing."""
+    try:
+        rows = frappe.db.sql(sql, params, as_dict=True)
+    except Exception:
+        frappe.log_error(title="Purchase User Dashboard: qty by UOM")
+        return []
+    out = [{"uom": r.uom or _("Not Set"), "qty": round(flt(r.qty), 2)} for r in rows if flt(r.qty) > 0]
+    return sorted(out, key=lambda r: r["qty"], reverse=True)
+
+
 def _get_pr_pending_card(
     branch: Any,
     users: list[str],
@@ -1548,14 +1829,19 @@ def _get_pr_pending_card(
     prev_from_date: str | None = None,
     prev_to_date: str | None = None,
 ) -> dict[str, Any]:
-    """Card 3: PR Pending
-    Document count: Submitted Purchase Orders with pending line items
-    Line Item count: PO child items pending receipt (qty - received_qty > 0)
+    """Card 3: Pending PO (was "PR Pending")
+    Document count: Purchase Orders in status To Receive / To Receive and Bill with a pending line.
+    Line Item count: PO lines still pending receipt in Stock UOM:
+        Purchase Order Item.stock_qty - SUM(submitted Purchase Receipt Item.stock_qty) > 0
+    (same rule as generate_item.utils.purchase_receipt.calculate_pending_qty). Stock UOM is used
+    because many lines are bought in Kg but stocked in Millimeter.
+    Total Qty: Purchase Order Item.stock_qty (ordered qty in Stock UOM) of those pending lines,
+    split per Stock UOM (qty_by_uom). Not reduced by what is already received.
     Child linkage: Purchase Receipt Item.purchase_order_item = Purchase Order Item.name
     """
     doctype = "Purchase Order"
     empty_res = {
-        "id": "pr_pending", "title": _("PR Pending"), "doctype": doctype,
+        "id": "pr_pending", "title": _("Pending PO"), "doctype": doctype,
         "count": 0, "previous_count": 0, "delta": _calculate_delta(0, 0),
         "line_item_count": 0, "previous_line_item_count": 0, "line_item_delta": _calculate_delta(0, 0),
         "line_items_label": _("Line Items Pending"),
@@ -1568,14 +1854,15 @@ def _get_pr_pending_card(
     if not _doctype_exists(doctype) or not frappe.has_permission(doctype, "read"):
         return empty_res
 
-    extra_clauses = ["po.status NOT IN ('Closed', 'Cancelled', 'Delivered', 'Completed')"]
+    # Only POs still waiting for goods, same as the Purchase Order list statuses
+    extra_clauses = ["po.status IN ('To Receive', 'To Receive and Bill')"]
     where_sql, params = _build_sql_where("po", "transaction_date", from_date, to_date, users, branch, extra_clauses)
 
     doc_sql = f"""
         SELECT COUNT(DISTINCT po.name) AS cnt
         FROM `tabPurchase Order` po
         INNER JOIN `tabPurchase Order Item` poi ON po.name = poi.parent AND poi.parenttype = 'Purchase Order'
-        WHERE {where_sql} AND (poi.qty - COALESCE(poi.received_qty, 0)) > 0
+        WHERE {where_sql} AND {PO_PENDING_COND}
     """
     doc_count_res = frappe.db.sql(doc_sql, params, as_dict=True)
     doc_count = cint(doc_count_res[0].get("cnt")) if doc_count_res else 0
@@ -1583,13 +1870,21 @@ def _get_pr_pending_card(
     item_sql = f"""
         SELECT
             COUNT(poi.name) AS line_item_cnt,
-            COALESCE(SUM(poi.qty - COALESCE(poi.received_qty, 0)), 0) AS total_qty,
-            COALESCE(SUM((poi.qty - COALESCE(poi.received_qty, 0)) * COALESCE(poi.rate, 0)), 0) AS total_amount
+            COALESCE(SUM(poi.stock_qty), 0) AS total_qty,
+            COALESCE(SUM(CASE WHEN poi.stock_qty > 0
+                THEN {PO_PENDING_STOCK_QTY} / poi.stock_qty * COALESCE(poi.base_net_amount, 0) ELSE 0 END), 0) AS total_amount
         FROM `tabPurchase Order Item` poi
         INNER JOIN `tabPurchase Order` po ON po.name = poi.parent AND poi.parenttype = 'Purchase Order'
-        WHERE {where_sql} AND (poi.qty - COALESCE(poi.received_qty, 0)) > 0
+        WHERE {where_sql} AND {PO_PENDING_COND}
     """
     item_res = frappe.db.sql(item_sql, params, as_dict=True)
+    qty_by_uom = _qty_by_uom(f"""
+        SELECT poi.stock_uom AS uom, SUM(poi.stock_qty) AS qty
+        FROM `tabPurchase Order Item` poi
+        INNER JOIN `tabPurchase Order` po ON po.name = poi.parent AND poi.parenttype = 'Purchase Order'
+        WHERE {where_sql} AND {PO_PENDING_COND}
+        GROUP BY poi.stock_uom
+    """, params)
     line_item_count = cint(item_res[0].get("line_item_cnt")) if item_res else 0
     total_item_qty = flt(item_res[0].get("total_qty")) if item_res else 0.0
     total_item_amount = flt(item_res[0].get("total_amount")) if item_res else 0.0
@@ -1604,7 +1899,7 @@ def _get_pr_pending_card(
             SELECT COUNT(DISTINCT po.name) AS cnt
             FROM `tabPurchase Order` po
             INNER JOIN `tabPurchase Order Item` poi ON po.name = poi.parent AND poi.parenttype = 'Purchase Order'
-            WHERE {p_where_sql} AND (poi.qty - COALESCE(poi.received_qty, 0)) > 0
+            WHERE {p_where_sql} AND {PO_PENDING_COND}
         """
         p_doc_res = frappe.db.sql(p_doc_sql, p_params, as_dict=True)
         prev_doc_count = cint(p_doc_res[0].get("cnt")) if p_doc_res else 0
@@ -1613,14 +1908,14 @@ def _get_pr_pending_card(
             SELECT COUNT(poi.name) AS line_item_cnt
             FROM `tabPurchase Order Item` poi
             INNER JOIN `tabPurchase Order` po ON po.name = poi.parent AND poi.parenttype = 'Purchase Order'
-            WHERE {p_where_sql} AND (poi.qty - COALESCE(poi.received_qty, 0)) > 0
+            WHERE {p_where_sql} AND {PO_PENDING_COND}
         """, p_params, as_dict=True)
         prev_line_item_count = cint(p_item_res[0].get("line_item_cnt")) if p_item_res else 0
 
     delta = _calculate_delta(doc_count, prev_doc_count)
     line_item_delta = _calculate_delta(line_item_count, prev_line_item_count)
-    doc_intensity = _get_card_intensity("Purchase Order", "Purchase Order Item", where_sql, params, p_where_sql, p_params, "po", "poi", extra_item_condition="(poi.qty - COALESCE(poi.received_qty, 0)) > 0")
-    item_intensity = _get_card_item_intensity("Purchase Order", "Purchase Order Item", where_sql, params, "(poi.qty - COALESCE(poi.received_qty, 0)) > 0", p_where_sql, p_params, "po", "poi")
+    doc_intensity = _get_card_intensity("Purchase Order", "Purchase Order Item", where_sql, params, p_where_sql, p_params, "po", "poi", extra_item_condition=PO_PENDING_COND)
+    item_intensity = _get_card_item_intensity("Purchase Order", "Purchase Order Item", where_sql, params, PO_PENDING_COND, p_where_sql, p_params, "po", "poi")
 
     # Modal inspection records (up to 200 recent POs with pending items)
     has_branch = _has_field("Purchase Order", "branch")
@@ -1647,7 +1942,7 @@ def _get_pr_pending_card(
             {project_sel}
         FROM `tabPurchase Order Item` poi
         INNER JOIN `tabPurchase Order` po ON po.name = poi.parent AND poi.parenttype = 'Purchase Order'
-        WHERE {where_sql} AND (poi.qty - COALESCE(poi.received_qty, 0)) > 0
+        WHERE {where_sql} AND {PO_PENDING_COND}
         GROUP BY {group_by_sql}
         ORDER BY po.transaction_date DESC, po.name DESC
         LIMIT 200
@@ -1684,7 +1979,7 @@ def _get_pr_pending_card(
 
     return {
         "id": "pr_pending",
-        "title": _("PR Pending"),
+        "title": _("Pending PO"),
         "doctype": doctype,
         "count": doc_count,
         "previous_count": prev_doc_count,
@@ -1697,6 +1992,7 @@ def _get_pr_pending_card(
         "previous_item_count": prev_line_item_count,
         "item_delta": line_item_delta,
         "total_item_qty": round(total_item_qty, 2),
+        "qty_by_uom": qty_by_uom,
         "total_item_amount": round(total_item_amount, 2),
         "color": "clr-indigo",
         "icon": "octicon octicon-git-branch",
@@ -1714,14 +2010,14 @@ def _get_pi_pending_card(
     prev_from_date: str | None = None,
     prev_to_date: str | None = None,
 ) -> dict[str, Any]:
-    """Card 4: PI Pending
+    """Card 4: Pending PI (was "PI Pending")
     Document count: Submitted Purchase Receipts (is_return=0) with status in ('Partly Billed', 'To Bill', 'Partially Billed')
     Line Item count: Child line items pending billing (amount - billed_amt > 0)
     Child linkage: Purchase Invoice Item.pr_detail = Purchase Receipt Item.name
     """
     doctype = "Purchase Receipt"
     empty_res = {
-        "id": "pi_pending", "title": _("PI Pending"), "doctype": doctype,
+        "id": "pi_pending", "title": _("Pending PI"), "doctype": doctype,
         "count": 0, "previous_count": 0, "delta": _calculate_delta(0, 0),
         "line_item_count": 0, "previous_line_item_count": 0, "line_item_delta": _calculate_delta(0, 0),
         "line_items_label": _("Line Items Pending"),
@@ -1847,7 +2143,7 @@ def _get_pi_pending_card(
 
     return {
         "id": "pi_pending",
-        "title": _("PI Pending"),
+        "title": _("Pending PI"),
         "doctype": doctype,
         "count": doc_count,
         "previous_count": prev_doc_count,
