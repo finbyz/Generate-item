@@ -966,7 +966,7 @@ class PurchaseUserDashboard {
 		this.animate_values(el);
 	}
 
-	// Qty per Stock UOM (Pending PO: stock_qty of pending lines; Pending MR: pending stock qty), every UOM as a small chip ("33,205 Millimeter", "7,727 Nos", ...).
+	// Qty per Stock UOM (Pending MR: stock_qty - ordered_qty; Pending PO: stock_qty of pending lines), every UOM as a small chip ("33,205 Millimeter", "7,727 Nos", ...).
 	// One total across Nos, Kg and Millimeter is meaningless, so it is only used as a fallback.
 	qty_by_uom_html(c) {
 		const list = Array.isArray(c.qty_by_uom) ? c.qty_by_uom : null;
@@ -974,7 +974,8 @@ class PurchaseUserDashboard {
 		if (!list) return `<div class="pud-kpi-sub">${fmt(c.total_item_qty)} ${__("Total Qty")}</div>`;
 		if (!list.length) return `<div class="pud-kpi-sub">${__("No pending qty")}</div>`;
 		const esc = frappe.utils.escape_html;
-		const tip = c.id === "pr_pending" ? __("Stock Qty (stock_qty) of the pending PO lines") : __("Pending qty in Stock UOM");
+		const tip = c.id === "pr_pending" ? __("Stock Qty (stock_qty) of the pending PO lines")
+			: c.id === "po_pending" ? __("Qty left to order: Stock Qty (stock_qty) minus Ordered Qty") : __("Qty in Stock UOM");
 		return `<div class="pud-uom-chips" title="${esc(tip)}">
 			${list.map((r) => `<span class="pud-uom-chip"><b>${fmt(r.qty)}</b> ${esc(r.uom)}</span>`).join("")}
 		</div>`;

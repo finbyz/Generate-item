@@ -1459,7 +1459,7 @@ def _get_po_pending_card(
     Document count: Submitted Purchase Material Requests having pending items.
     Line Item count: lines not fully ordered, in Stock UOM (stock_qty - ordered_qty > 0;
     ERPNext keeps Material Request Item.ordered_qty in Stock UOM).
-    Total Qty: pending Stock UOM qty, also split per Stock UOM (qty_by_uom).
+    Total Qty: qty left to order, stock_qty - ordered_qty (Stock UOM), split per Stock UOM (qty_by_uom).
     """
     doctype = "Material Request"
     empty_res = {
@@ -1503,8 +1503,8 @@ def _get_po_pending_card(
     line_item_count = cint(item_res[0].get("line_item_cnt")) if item_res else 0
     total_item_qty = flt(item_res[0].get("total_qty")) if item_res else 0.0
     total_item_amount = flt(item_res[0].get("total_amount")) if item_res else 0.0
-    # Pending qty in Stock UOM (Material Request Item.ordered_qty is kept in Stock UOM),
-    # split per UOM: Millimeter bar lengths and Nos cannot be added into one number.
+    # Qty left to order = Material Request Item.stock_qty - ordered_qty (both in Stock UOM),
+    # split per Stock UOM: Millimeter and Nos cannot be added together.
     qty_by_uom = _qty_by_uom(f"""
         SELECT mri.stock_uom AS uom, SUM(GREATEST(mri.stock_qty - COALESCE(mri.ordered_qty, 0), 0)) AS qty
         FROM `tabMaterial Request Item` mri
