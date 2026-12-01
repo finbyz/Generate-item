@@ -1,0 +1,20 @@
+{
+ "app": "generate_item",
+ "creation": "2026-12-01 20:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Desktop Icon",
+ "hidden": 0,
+ "icon": "boxes",
+ "icon_type": "Link",
+ "idx": 1,
+ "label": "Pattern Set Management",
+ "link_to": "Pattern Set Management",
+ "link_type": "Workspace Sidebar",
+ "modified": "2026-12-01 20:00:00.000000",
+ "modified_by": "Administrator",
+ "name": "Pattern Set Management",
+ "owner": "Administrator",
+ "restrict_removal": 0,
+ "roles": [],
+ "standard": 1
+}

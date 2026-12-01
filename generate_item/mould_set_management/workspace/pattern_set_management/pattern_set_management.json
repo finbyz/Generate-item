@@ -1,0 +1,562 @@
+{
+ "app": "generate_item",
+ "charts": [
+  {
+   "chart_name": "Pattern Sets by Engineering Status",
+   "label": "Pattern Sets by Engineering Status"
+  },
+  {
+   "chart_name": "Pattern Sets by Completeness",
+   "label": "Pattern Sets by Completeness"
+  },
+  {
+   "chart_name": "Pattern Sets by Location",
+   "label": "Pattern Sets by Location"
+  },
+  {
+   "chart_name": "Pattern Set Transfers",
+   "label": "Pattern Set Transfers"
+  }
+ ],
+ "content": "[{\"id\": \"psws000001\", \"type\": \"custom_block\", \"data\": {\"custom_block_name\": \"Pattern Set Overview\", \"col\": 12}}, {\"id\": \"psws000002\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Key Numbers</b></span>\", \"col\": 12}}, {\"id\": \"psws000003\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Total Pattern Sets\", \"col\": 3}}, {\"id\": \"psws000004\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Complete Pattern Sets\", \"col\": 3}}, {\"id\": \"psws000005\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Incomplete Pattern Sets\", \"col\": 3}}, {\"id\": \"psws000006\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Sets at Supplier\", \"col\": 3}}, {\"id\": \"psws000007\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Engineering Open Sets\", \"col\": 3}}, {\"id\": \"psws000008\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Engineering Approved Sets\", \"col\": 3}}, {\"id\": \"psws000009\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Engineering Rejected Sets\", \"col\": 3}}, {\"id\": \"psws000010\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Open Engineering Changes\", \"col\": 3}}, {\"id\": \"psws000011\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Quick Access</b></span>\", \"col\": 12}}, {\"id\": \"psws000012\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Pattern Set\", \"col\": 3}}, {\"id\": \"psws000013\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Pattern Set Transfer\", \"col\": 3}}, {\"id\": \"psws000014\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Component Change\", \"col\": 3}}, {\"id\": \"psws000015\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Engineering Change\", \"col\": 3}}, {\"id\": \"psws000016\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stock Status\", \"col\": 3}}, {\"id\": \"psws000017\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Set Location\", \"col\": 3}}, {\"id\": \"psws000018\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Missing Items\", \"col\": 3}}, {\"id\": \"psws000019\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Component Availability\", \"col\": 3}}, {\"id\": \"psws000020\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Pattern Sets by Engineering Status\", \"col\": 6}}, {\"id\": \"psws000021\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Pattern Sets by Completeness\", \"col\": 6}}, {\"id\": \"psws000022\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Pattern Sets by Location\", \"col\": 12}}, {\"id\": \"psws000023\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Pattern Set Transfers\", \"col\": 12}}, {\"id\": \"psws000024\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Masters, Reports & Tracking</b></span>\", \"col\": 12}}, {\"id\": \"psws000025\", \"type\": \"card\", \"data\": {\"card_name\": \"Pattern Set Masters & Transactions\", \"col\": 4}}, {\"id\": \"psws000026\", \"type\": \"card\", \"data\": {\"card_name\": \"Stock & Location Reports\", \"col\": 4}}, {\"id\": \"psws000027\", \"type\": \"card\", \"data\": {\"card_name\": \"Pairing & Audit\", \"col\": 4}}]",
+ "creation": "2026-12-01 20:00:00.000000",
+ "custom_blocks": [
+  {
+   "custom_block_name": "Pattern Set Overview",
+   "label": "Pattern Set Overview"
+  }
+ ],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "boxes",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Pattern Set Management",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pattern Set Masters & Transactions",
+   "link_count": 5,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pattern Set",
+   "link_count": 0,
+   "link_to": "Pattern Set",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pattern Set Transfer",
+   "link_count": 0,
+   "link_to": "Pattern Set Transfer",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pattern Set Component Change",
+   "link_count": 0,
+   "link_to": "Pattern Set Component Change",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pattern Set Engineering Change",
+   "link_count": 0,
+   "link_to": "Pattern Set Engineering Change",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pattern Movement",
+   "link_count": 0,
+   "link_to": "Pattern Movement",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Stock & Location Reports",
+   "link_count": 6,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Pattern Set Stock Status",
+   "link_count": 0,
+   "link_to": "Pattern Set Stock Status",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Pattern Set Stock Summary",
+   "link_count": 0,
+   "link_to": "Pattern Set Stock Summary",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Pattern Set Location",
+   "link_count": 0,
+   "link_to": "Pattern Set Location",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Incomplete Sets and Missing Items",
+   "link_count": 0,
+   "link_to": "Incomplete Sets and Missing Items",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Free Components",
+   "link_count": 0,
+   "link_to": "Free Components",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Component Warehouse Availability",
+   "link_count": 0,
+   "link_to": "pattern-set-componen",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pairing & Audit",
+   "link_count": 3,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Component Pairing Log",
+   "link_count": 0,
+   "link_to": "Component Pairing Log",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Component Pairing History",
+   "link_count": 0,
+   "link_to": "Component Pairing History",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Pairing Consistency Check",
+   "link_count": 0,
+   "link_to": "Pairing Consistency Check",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-01 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Mould Set Management",
+ "name": "Pattern Set Management",
+ "number_cards": [
+  {
+   "label": "Total Pattern Sets",
+   "number_card_name": "Total Pattern Sets"
+  },
+  {
+   "label": "Complete Pattern Sets",
+   "number_card_name": "Complete Pattern Sets"
+  },
+  {
+   "label": "Incomplete Pattern Sets",
+   "number_card_name": "Incomplete Pattern Sets"
+  },
+  {
+   "label": "Sets at Supplier",
+   "number_card_name": "Sets at Supplier"
+  },
+  {
+   "label": "Engineering Open Sets",
+   "number_card_name": "Engineering Open Sets"
+  },
+  {
+   "label": "Engineering Approved Sets",
+   "number_card_name": "Engineering Approved Sets"
+  },
+  {
+   "label": "Engineering Rejected Sets",
+   "number_card_name": "Engineering Rejected Sets"
+  },
+  {
+   "label": "Open Engineering Changes",
+   "number_card_name": "Open Engineering Changes"
+  }
+ ],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [],
+ "sequence_id": 30.0,
+ "shortcuts": [
+  {
+   "color": "Blue",
+   "doc_view": "List",
+   "format": "{} Active",
+   "label": "Pattern Set",
+   "link_to": "Pattern Set",
+   "stats_filter": "[[\"Pattern Set\", \"docstatus\", \"=\", \"1\"], [\"Pattern Set\", \"disabled\", \"=\", \"0\"]]",
+   "type": "DocType"
+  },
+  {
+   "color": "Cyan",
+   "doc_view": "List",
+   "format": "{} Draft",
+   "label": "Pattern Set Transfer",
+   "link_to": "Pattern Set Transfer",
+   "stats_filter": "[[\"Pattern Set Transfer\", \"docstatus\", \"=\", \"0\"]]",
+   "type": "DocType"
+  },
+  {
+   "color": "Pink",
+   "doc_view": "List",
+   "format": "{} Draft",
+   "label": "Component Change",
+   "link_to": "Pattern Set Component Change",
+   "stats_filter": "[[\"Pattern Set Component Change\", \"docstatus\", \"=\", \"0\"]]",
+   "type": "DocType"
+  },
+  {
+   "color": "Orange",
+   "doc_view": "List",
+   "format": "{} Open",
+   "label": "Engineering Change",
+   "link_to": "Pattern Set Engineering Change",
+   "stats_filter": "[[\"Pattern Set Engineering Change\", \"status\", \"=\", \"Open\"], [\"Pattern Set Engineering Change\", \"docstatus\", \"<\", \"2\"]]",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "format": "",
+   "label": "Stock Status",
+   "link_to": "Pattern Set Stock Status",
+   "stats_filter": "",
+   "type": "Report"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "format": "",
+   "label": "Set Location",
+   "link_to": "Pattern Set Location",
+   "stats_filter": "",
+   "type": "Report"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "format": "",
+   "label": "Missing Items",
+   "link_to": "Incomplete Sets and Missing Items",
+   "stats_filter": "",
+   "type": "Report"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "format": "",
+   "label": "Component Availability",
+   "link_to": "pattern-set-componen",
+   "stats_filter": "",
+   "type": "Page"
+  }
+ ],
+ "sidebar_items": [
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "house",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Home",
+   "link_to": "Pattern Set Management",
+   "link_type": "Workspace",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "boxes",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Pattern Set",
+   "link_to": "Pattern Set",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "arrow-left-right",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Pattern Set Transfer",
+   "link_to": "Pattern Set Transfer",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "replace",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Component Change",
+   "link_to": "Pattern Set Component Change",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "pencil-ruler",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Engineering Change",
+   "link_to": "Pattern Set Engineering Change",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "sheet",
+   "indent": 1,
+   "keep_closed": 0,
+   "label": "Reports",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Section Break"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Pattern Set Stock Status",
+   "link_to": "Pattern Set Stock Status",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Pattern Set Stock Summary",
+   "link_to": "Pattern Set Stock Summary",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Pattern Set Location",
+   "link_to": "Pattern Set Location",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Incomplete Sets and Missing Items",
+   "link_to": "Incomplete Sets and Missing Items",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Free Components",
+   "link_to": "Free Components",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Component Availability",
+   "link_to": "pattern-set-componen",
+   "link_type": "Page",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "history",
+   "indent": 1,
+   "keep_closed": 0,
+   "label": "Pairing & Audit",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Section Break"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Component Pairing Log",
+   "link_to": "Component Pairing Log",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Component Pairing History",
+   "link_to": "Component Pairing History",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Pairing Consistency Check",
+   "link_to": "Pairing Consistency Check",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "database",
+   "indent": 1,
+   "keep_closed": 1,
+   "label": "Legacy",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Section Break"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Pattern Movement",
+   "link_to": "Pattern Movement",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  }
+ ],
+ "standard": 1,
+ "title": "Pattern Set Management",
+ "type": "Workspace"
+}

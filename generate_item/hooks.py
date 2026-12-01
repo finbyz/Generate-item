@@ -93,6 +93,7 @@ doctype_js = {"Item" : "public/js/item.js",
 doctype_list_js = {
     "Item Generator" : "public/js/item_generator_list.js",
     "Work Order" : "public/js/work_order_list.js",
+    "Item" : "public/js/item_list.js",
 }
 
 
@@ -566,8 +567,12 @@ fixtures = [
                 "BOM Modification"
             ]]
         ]
+    },
+    {
+        "dt": "Custom HTML Block",
+        "filters": [["name", "in", ["Pattern Set Overview"]]]
     }
-    
+
 ]
 
 
