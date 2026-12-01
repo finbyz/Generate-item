@@ -814,6 +814,7 @@ def _get_extra_metrics(branch_filter: Any, users: list[str], from_date: str | No
         ("suppliers", lambda: _get_active_suppliers(branch_filter, users, from_date, to_date)),
         ("mr_status", lambda: _get_mr_status_counts(branch_filter, from_date, to_date)),
         ("po_status", lambda: _get_po_status_counts(branch_filter, users, from_date, to_date)),
+        ("pr_status", lambda: _get_pr_status_counts(branch_filter, users, from_date, to_date)),
         ("mr_to_pr_tat", lambda: _get_mr_to_pr_tat(branch_filter, from_date, to_date)),
         ("po_approval_tat", lambda: _get_po_approval_tat(branch_filter, users, from_date, to_date)),
         ("po_trend", lambda: _get_po_value_trend(branch_filter, users, to_date)),
@@ -885,6 +886,27 @@ def _get_po_status_counts(branch_filter, users, from_date, to_date) -> dict[str,
     r = rows[0] if rows else {}
     keys = ("draft", "draft_new", "checking_pending", "approval_pending", "to_receive", "to_receive_and_bill")
     return {k: cint(r.get(k)) for k in keys}
+
+
+def _get_pr_status_counts(branch_filter, users, from_date, to_date) -> dict[str, Any]:
+    """Purchase Receipts (returns left out) in Draft, To Bill, Partly Billed."""
+    if not frappe.has_permission("Purchase Receipt", "read"):
+        return {"draft": 0, "to_bill": 0, "partly_billed": 0}
+    where_sql, params = _where_any_docstatus("pr", "posting_date", from_date, to_date, users, branch_filter)
+    rows = frappe.db.sql(
+        f"""
+        SELECT
+            SUM(pr.docstatus = 0) AS draft,
+            SUM(pr.docstatus = 1 AND pr.status = 'To Bill') AS to_bill,
+            SUM(pr.docstatus = 1 AND pr.status = 'Partly Billed') AS partly_billed
+        FROM `tabPurchase Receipt` pr
+        WHERE {where_sql} AND pr.is_return = 0
+        """,
+        params,
+        as_dict=True,
+    )
+    r = rows[0] if rows else {}
+    return {k: cint(r.get(k)) for k in ("draft", "to_bill", "partly_billed")}
 
 
 def _get_mr_to_pr_tat(branch_filter, from_date, to_date) -> dict[str, Any]:

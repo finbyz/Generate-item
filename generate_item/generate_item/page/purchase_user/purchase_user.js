@@ -318,12 +318,16 @@ class PurchaseUserDashboard {
 					</div>
 				</div>
 
-				<!-- ── Number Cards: 5 stage cards + 3 PO value/delivery cards, 4 per row ── -->
+				<!-- ── Number Cards, 4 per row:
+				     1) Pending MR, Pending PO, Pending PI, Total PI Completed
+				     2) Active Suppliers, MR Status, PO Status, PR Status
+				     3) Total PO Value (Net), PO Approval TAT, MR to PR TAT, On Time Delivery ── -->
 				<div class="pud-kpi-grid-4">
-					<div class="pud-kpi-row pud-kpi-row--extra" data-role="extra-kpis-first"></div>
 					<div class="pud-kpi-row" data-role="top-kpis"></div>
+					<div class="pud-kpi-row pud-kpi-row--extra" data-role="extra-kpis-first"></div>
 					<div class="pud-kpi-row pud-kpi-row--po" data-role="po-kpis"></div>
 					<div class="pud-kpi-row pud-kpi-row--extra" data-role="extra-kpis"></div>
+					<div class="pud-kpi-row pud-kpi-row--po" data-role="po-kpis-otd"></div>
 				</div>
 
 				<!-- ── Section 01 · Purchase Order Trend (month-wise value) ── -->
@@ -864,11 +868,13 @@ class PurchaseUserDashboard {
 		const sumEl = this.wrapper.querySelector('[data-field="summary"]');
 		if (sumEl) sumEl.textContent = __("Loading…");
 		const poKpiEl = this.wrapper.querySelector('[data-role="po-kpis"]');
-		if (poKpiEl) poKpiEl.innerHTML = this.skeleton_cards(2, 170);
+		if (poKpiEl) poKpiEl.innerHTML = this.skeleton_cards(1, 170);
+		const otdKpiEl = this.wrapper.querySelector('[data-role="po-kpis-otd"]');
+		if (otdKpiEl) otdKpiEl.innerHTML = this.skeleton_cards(1, 170);
 		const extraEl = this.wrapper.querySelector('[data-role="extra-kpis"]');
 		if (extraEl) extraEl.innerHTML = this.skeleton_cards(2, 170);
 		const extraFirstEl = this.wrapper.querySelector('[data-role="extra-kpis-first"]');
-		if (extraFirstEl) extraFirstEl.innerHTML = this.skeleton_cards(3, 170);
+		if (extraFirstEl) extraFirstEl.innerHTML = this.skeleton_cards(4, 170);
 		const wfEl = this.wrapper.querySelector('[data-po-workflow]');
 		if (wfEl) wfEl.innerHTML = '<div class="pud-card pud-skel" style="height:300px"></div>';
 		const kpiEl = this.wrapper.querySelector('[data-role="top-kpis"]');
@@ -1085,10 +1091,10 @@ class PurchaseUserDashboard {
 				title: __("Total PO Value (Net)"),
 				icon: "package",
 				color: "var(--pud-accent-amber)",
-				value: this.pud_money(m.total_net_value),
-				badge: __("Net Value"),
+				value: this.pud_lakh(m.total_net_value),
+				badge: __("In Lakh"),
 				extraRows: [
-					{ label: __("In Lakh"), val: this.pud_lakh(m.total_net_value), title: __("Total PO Net Value in Lakh (1 Lakh = ₹1,00,000)") },
+					{ label: __("Net Value"), val: this.pud_money(m.total_net_value), title: __("Total PO Net Value in full rupees (1 Lakh = ₹1,00,000)") },
 					{ label: __("Average PO Value"), val: this.pud_money(m.avg_po_value), title: __("Total PO Net Value divided by the number of submitted Purchase Orders.") },
 				],
 				lineLabel: __("Submitted POs"),
@@ -1099,7 +1105,9 @@ class PurchaseUserDashboard {
 			},
 		];
 
-		el.innerHTML = tiles.map((t) => `
+		// Total PO Value opens row 3; On Time Delivery closes it (after the TAT cards)
+		const otdEl = this.wrapper.querySelector('[data-role="po-kpis-otd"]');
+		const tileHtml = (t) => `
 			<div class="pud-kpi-card pud-po-kpi-card" data-po-kpi="${t.key}" style="--kpi-accent:${t.color}" title="${frappe.utils.escape_html(t.title_attr)}">
 				<div class="pud-kpi-top">
 					<div class="pud-kpi-top-left">
@@ -1128,7 +1136,9 @@ class PurchaseUserDashboard {
 					${t.delta}
 				</div>
 			</div>
-		`).join("");
+		`;
+		el.innerHTML = tiles.filter((t) => t.key !== "on_time").map(tileHtml).join("");
+		if (otdEl) otdEl.innerHTML = tiles.filter((t) => t.key === "on_time").map(tileHtml).join("");
 	}
 
 	// ------------------------------------------------------- Extra cards
@@ -1156,6 +1166,16 @@ class PurchaseUserDashboard {
 		const s = x.suppliers || {};
 		const ms = x.mr_status || {};
 		const ps = x.po_status || {};
+		const rs = x.pr_status || {};
+		const pr = (extra) => {
+			// Same Period / Branch / Created By filters, on Posting Date; returns left out
+			const opts = this.po_list_filters({ is_return: 0, ...extra });
+			if (opts.transaction_date) {
+				opts.posting_date = opts.transaction_date;
+				delete opts.transaction_date;
+			}
+			return opts;
+		};
 		const mp = x.mr_to_pr_tat || {};
 		const pa = x.po_approval_tat || {};
 
@@ -1216,10 +1236,22 @@ class PurchaseUserDashboard {
 				sub: __("Draft: {0} in checking, {1} in approval", [num(ps.checking_pending), num(ps.approval_pending)]),
 				title_attr: __("Purchase Orders in the period by status."),
 			},
+			{
+				first: true, title: __("Purchase Receipt Status"), icon: "layers", color: "var(--pud-accent-moss)",
+				value: num((rs.draft || 0) + (rs.to_bill || 0) + (rs.partly_billed || 0)), badge: __("Open PRs"),
+				list: link("Purchase Receipt", pr({ docstatus: ["!=", 2], status: ["in", ["Draft", "To Bill", "Partly Billed"]] })),
+				rows: [
+					{ label: __("Draft"), val: num(rs.draft), list: link("Purchase Receipt", pr({ docstatus: 0 })) },
+					{ label: __("To Bill"), val: num(rs.to_bill), list: link("Purchase Receipt", pr({ docstatus: 1, status: "To Bill" })) },
+					{ label: __("Partly Billed"), val: num(rs.partly_billed), list: link("Purchase Receipt", pr({ docstatus: 1, status: "Partly Billed" })) },
+				],
+				sub: __("Returns left out · click a row to open"),
+				title_attr: __("Purchase Receipts in the period by status: Draft (not submitted), To Bill (no invoice yet), Partly Billed."),
+			},
 		];
 
-		// Active Suppliers, MR Status, PO Status lead the grid; the TAT cards follow the PO value cards
-		const order = [__("Active Suppliers"), __("Material Request Status"), __("Purchase Order Status")];
+		// Row 2: Active Suppliers, MR Status, PO Status, PR Status. Row 3: the TAT cards sit between Total PO Value and On Time Delivery
+		const order = [__("Active Suppliers"), __("Material Request Status"), __("Purchase Order Status"), __("Purchase Receipt Status")];
 		const firstTiles = tiles.filter((t) => t.first).sort((a, b) => order.indexOf(a.title) - order.indexOf(b.title));
 		const firstEl = this.wrapper.querySelector('[data-role="extra-kpis-first"]');
 		if (firstEl) firstEl.innerHTML = firstTiles.map((t) => this.extra_tile_html(t)).join("");
@@ -1270,7 +1302,7 @@ class PurchaseUserDashboard {
 		const subEl = this.wrapper.querySelector('[data-role="po-trend-sub"]');
 		if (subEl && months.length) {
 			const total = months.reduce((a, m) => a + (m.value || 0), 0);
-			subEl.textContent = __("Net value of submitted Purchase Orders, last 12 months up to {0} · total {1}", [
+			subEl.textContent = __("Net value of submitted Purchase Orders in ₹ Lakh, last 12 months up to {0} · total {1}", [
 				months[months.length - 1].label, this.pud_short_money(total)]);
 		}
 		if (!months.some((m) => m.value)) {
@@ -1285,14 +1317,15 @@ class PurchaseUserDashboard {
 			height: 280,
 			data: {
 				labels: months.map((m) => m.label),
-				datasets: [{ name: __("PO Value"), values: months.map((m) => Math.round(m.value)) }],
+				// Bars in Lakh: raw rupee amounts (e.g. 450000000) are too long for the y-axis and get cut off
+				datasets: [{ name: __("PO Value (₹ Lakh)"), values: months.map((m) => Math.round((m.value || 0) / 1e5 * 100) / 100) }],
 			},
 			colors: ["#2f6feb"],
 			barOptions: { spaceRatio: 0.45 },
-			axisOptions: { xIsSeries: true, numberFormatter: (v) => this.pud_short_money(v) },
+			axisOptions: { xIsSeries: true },
 			tooltipOptions: {
 				formatTooltipX: (label) => `${label} · ${__("{0} POs", [Number(counts[label] || 0).toLocaleString()])}`,
-				formatTooltipY: (v) => this.pud_money(v),
+				formatTooltipY: (v) => `${this.pud_money(Math.round((v || 0) * 1e5))} (₹${Number(v || 0).toLocaleString("en-IN")} Lakh)`,
 			},
 		});
 	}
