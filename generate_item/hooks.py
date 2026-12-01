@@ -567,8 +567,12 @@ fixtures = [
                 "BOM Modification"
             ]]
         ]
+    },
+    {
+        "dt": "Custom HTML Block",
+        "filters": [["name", "in", ["Pattern Set Overview"]]]
     }
-    
+
 ]
 
 
