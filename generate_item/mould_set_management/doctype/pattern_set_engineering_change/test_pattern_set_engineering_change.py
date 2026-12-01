@@ -83,7 +83,7 @@ class TestPatternSetComponentChangeCancellation(TestCase):
 	def setUp(self):
 		frappe.local.db = SimpleNamespace()
 
-	def test_cancel_recalculates_and_syncs_engineering_status(self):
+	def test_cancel_recalculates_without_changing_engineering_status(self):
 		change = SimpleNamespace(pattern_set="PS-1", items=[])
 		change.recalculate_affected_pattern_sets = (
 			lambda previous_sets: PatternSetComponentChange.recalculate_affected_pattern_sets(change, previous_sets)
@@ -94,7 +94,7 @@ class TestPatternSetComponentChangeCancellation(TestCase):
 				"generate_item.mould_set_management.doctype.pattern_set_component_change.pattern_set_component_change.recalculate_pattern_set"
 			) as recalculate,
 			patch(
-				"generate_item.mould_set_management.doctype.pattern_set_component_change.pattern_set_component_change.sync_pattern_set_engineering_status"
+				"generate_item.mould_set_management.pattern_set_utils.sync_pattern_set_engineering_status"
 			) as sync_status,
 			patch(
 				"generate_item.mould_set_management.doctype.pattern_set_component_change.pattern_set_component_change.now_datetime",
@@ -104,4 +104,4 @@ class TestPatternSetComponentChangeCancellation(TestCase):
 			PatternSetComponentChange.on_cancel(change)
 
 		recalculate.assert_called_once_with("PS-1")
-		sync_status.assert_called_once_with("PS-1")
+		sync_status.assert_not_called()
