@@ -3,7 +3,6 @@
 // description, the same way the Sales Order item field does.
 (() => {
 	const settings = (frappe.listview_settings["Item"] = frappe.listview_settings["Item"] || {});
-	const base_refresh = settings.refresh;
 
 	settings.custom_filter_configs = [
 		{
@@ -18,16 +17,5 @@
 			}),
 		},
 	];
-
-	// Place the filter right after the "Variant Of" filter
-	settings.refresh = function (listview) {
-		if (base_refresh) base_refresh.apply(this, arguments);
-
-		const fields = listview.page.fields_dict || {};
-		const search = fields.item_code && fields.item_code.$wrapper;
-		const variant = fields.variant_of && fields.variant_of.$wrapper;
-		if (search && variant && !variant.next().is(search)) {
-			search.insertAfter(variant);
-		}
-	};
+	// Frappe places custom filters right after ID, before Item Name.
 })();
