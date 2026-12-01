@@ -396,6 +396,8 @@ class OrderModificationRequest(Document):
                 {
                     "sales_order_modification": "YES",
                     "production_plan_updated": 0,
+                    # Work Orders are updated again only after Get Update
+                    "work_order_updated": 0,
                 },
                 update_modified=False,
             )
