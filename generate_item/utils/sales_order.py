@@ -178,6 +178,7 @@ def update_sales_order_child_custom_fields(parent: str, items: list | str, child
         return
 
     allowed_fields = {"po_line_no", "tag_no", "line_remark", "description", "custom_shipping_address","line_status"}
+    line_status_changed = False
 
     for row in items:
         if not isinstance(row, dict):
@@ -195,6 +196,12 @@ def update_sales_order_child_custom_fields(parent: str, items: list | str, child
 
         if updates:
             frappe.db.set_value("Sales Order Item", docname, updates)
+            if "line_status" in updates:
+                line_status_changed = True
+
+    if line_status_changed:
+        from generate_item.utils.bom_tat import after_line_status_change
+        after_line_status_change(parent, reason="Line status updated via Update Items")
 
 
 @frappe.whitelist()

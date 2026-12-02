@@ -1,0 +1,262 @@
+{
+ "actions": [],
+ "autoname": "BHT-.YYYY.-.#####",
+ "creation": "2026-12-01 12:00:00.000000",
+ "description": "Hold periods on a Sales Order line (Batch) and the Stage 1 reset they caused.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "batch",
+  "sales_order",
+  "sales_order_item",
+  "column_break_ref",
+  "item_code",
+  "item_name",
+  "hold_status",
+  "source",
+  "section_hold",
+  "hold_start",
+  "hold_reason",
+  "hold_source_doctype",
+  "hold_source_name",
+  "column_break_release",
+  "hold_release",
+  "release_source_doctype",
+  "release_source_name",
+  "section_reset",
+  "reset_applied",
+  "reset_modification",
+  "column_break_reset",
+  "reset_at",
+  "original_so_approval"
+ ],
+ "fields": [
+  {
+   "fieldname": "batch",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Batch",
+   "options": "Batch",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sales_order_item",
+   "fieldtype": "Data",
+   "label": "Sales Order Item Ref",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_ref",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Item Code",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "default": "Open",
+   "fieldname": "hold_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Hold Status",
+   "options": "Open\nReleased",
+   "read_only": 1
+  },
+  {
+   "default": "Live Event",
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Captured By",
+   "options": "Live Event\nBackfill\nReconcile",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_hold",
+   "fieldtype": "Section Break",
+   "label": "Hold"
+  },
+  {
+   "fieldname": "hold_start",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Hold Start",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hold_reason",
+   "fieldtype": "Small Text",
+   "label": "Hold Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hold_source_doctype",
+   "fieldtype": "Link",
+   "label": "Hold Source Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hold_source_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Hold Source",
+   "options": "hold_source_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_release",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "hold_release",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Hold Release",
+   "read_only": 1
+  },
+  {
+   "fieldname": "release_source_doctype",
+   "fieldtype": "Link",
+   "label": "Release Source Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "release_source_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Release Source",
+   "options": "release_source_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_reset",
+   "fieldtype": "Section Break",
+   "label": "Stage 1 Reset"
+  },
+  {
+   "default": "0",
+   "fieldname": "reset_applied",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Stage 1 Reset Applied",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reset_modification",
+   "fieldtype": "Link",
+   "label": "Reset By Modification",
+   "options": "Order Modification Request",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_reset",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reset_at",
+   "fieldtype": "Datetime",
+   "label": "Effective Stage 1 Start",
+   "read_only": 1
+  },
+  {
+   "fieldname": "original_so_approval",
+   "fieldtype": "Datetime",
+   "label": "Original SO Approval",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-01 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Generate Item",
+ "name": "BOM Hold Tracking",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Manufacturing User"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Design User"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Design Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales User"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "SO Approval"
+  }
+ ],
+ "search_fields": "batch,sales_order",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "batch",
+ "track_changes": 0
+}
