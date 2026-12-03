@@ -325,8 +325,17 @@ doc_events = {
         "before_save": "generate_item.utils.bom.before_save",
         "before_cancel": "generate_item.utils.bom.ignore_bom_modification_request_links",
         "on_cancel": "generate_item.utils.bom.clear_custom_fields_on_cancel",
-        "on_submit": "generate_item.utils.bom.on_submit",
+        "on_submit": [
+            "generate_item.utils.bom.on_submit",
+            "generate_item.utils.bom_tat.on_bom_submit",
+        ],
         "on_trash" : "generate_item.utils.bom.on_trash"
+    },
+    "Order Modification Request": {
+        "on_submit": "generate_item.utils.bom_tat.on_omr_submit",
+    },
+    "Bom Modification Request": {
+        "on_submit": "generate_item.utils.bom_tat.on_bmr_submit",
     },
     "BOM Creator": {
         "validate": "generate_item.utils.bom_creator.validate"
@@ -401,9 +410,9 @@ scheduler_events = {
         "generate_item.scheduler_events.auto_linking_pp_with_mr.auto_link_production_plan",
 		"generate_item.utils.report_email_scheduler.execute_weekly_report_email_scheduler"
 	],
-	# "hourly": [
-	# 	"generate_item.tasks.hourly"
-	# ],
+	"hourly": [
+		"generate_item.utils.bom_tat.reconcile",
+	],
 	"weekly": [
 		"generate_item.scheduler_events.advance_mr_without_batch_weekly.process_advance_mr_without_batch",
 		# "generate_item.utils.report_email_scheduler.execute_weekly_report_email_scheduler"

@@ -1,0 +1,258 @@
+{
+ "actions": [],
+ "autoname": "BMH-.YYYY.-.#####",
+ "creation": "2026-12-01 12:00:00.000000",
+ "description": "One row per Sales Order modification cycle for a Batch. Completed cycles are never overwritten.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "batch",
+  "sales_order",
+  "sales_order_item",
+  "column_break_ref",
+  "item_code",
+  "item_name",
+  "cycle_number",
+  "status",
+  "source",
+  "section_modification",
+  "order_modification_request",
+  "modification_receipt",
+  "bom_state_at_receipt",
+  "column_break_bom",
+  "bom",
+  "bom_modification_request",
+  "bom_modification_date",
+  "bom_reapproval_date",
+  "section_tat",
+  "modification_tat",
+  "column_break_tat",
+  "modification_tat_seconds"
+ ],
+ "fields": [
+  {
+   "fieldname": "batch",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Batch",
+   "options": "Batch",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sales_order_item",
+   "fieldtype": "Data",
+   "label": "Sales Order Item Ref",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_ref",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Item Code",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cycle_number",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Modification Cycle",
+   "read_only": 1
+  },
+  {
+   "default": "Pending",
+   "description": "Not Recorded: the modification was closed but no reapproval event exists (no BMR, or BMR approved without workflow or Version history).",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Pending\nCompleted\nNot Recorded",
+   "read_only": 1
+  },
+  {
+   "default": "Live Event",
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Captured By",
+   "options": "Live Event\nBackfill\nReconcile",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_modification",
+   "fieldtype": "Section Break",
+   "label": "Modification"
+  },
+  {
+   "fieldname": "order_modification_request",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Modification Reference",
+   "options": "Order Modification Request",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "modification_receipt",
+   "fieldtype": "Datetime",
+   "label": "Modification Receipt Date/Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bom_state_at_receipt",
+   "fieldtype": "Select",
+   "label": "BOM State at Receipt",
+   "options": "\nDraft\nApproved",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_bom",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "bom",
+   "fieldtype": "Link",
+   "label": "BOM",
+   "options": "BOM",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "bom_modification_request",
+   "fieldtype": "Link",
+   "label": "BOM Revision (BMR)",
+   "options": "Bom Modification Request",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "bom_modification_date",
+   "fieldtype": "Datetime",
+   "label": "BOM Modification Date/Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bom_reapproval_date",
+   "fieldtype": "Datetime",
+   "label": "BOM Reapproval Date/Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_tat",
+   "fieldtype": "Section Break",
+   "label": "TAT"
+  },
+  {
+   "fieldname": "modification_tat",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Modification TAT",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_tat",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "modification_tat_seconds",
+   "fieldtype": "Float",
+   "label": "Modification TAT (Seconds)",
+   "precision": "0",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-01 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Generate Item",
+ "name": "BOM Modification History",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Manufacturing User"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Design User"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Design Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales User"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "SO Approval"
+  }
+ ],
+ "search_fields": "batch,sales_order,order_modification_request",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "batch",
+ "track_changes": 0
+}

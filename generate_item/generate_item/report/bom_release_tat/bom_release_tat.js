@@ -56,8 +56,53 @@ function resolve_period_dates(preset) {
 	}
 }
 
+const BOM_TAT_STATUSES = [
+	"Pending Creation",
+	"On Hold",
+	"Draft",
+	"Approved",
+	"Modification Pending",
+	"Modification Completed",
+];
+
+const BOM_TAT_STATUS_COLORS = {
+	"Pending Creation": "orange",
+	"On Hold": "red",
+	Draft: "orange",
+	Approved: "green",
+	"Modification Pending": "red",
+	"Modification Completed": "green",
+};
+
+function bom_tat_date_change(field) {
+	let period = frappe.query_report.get_filter_value("period");
+	let from_date = frappe.query_report.get_filter_value("from_date");
+	let to_date = frappe.query_report.get_filter_value("to_date");
+	if (!from_date && !to_date) {
+		if (period === "Custom") frappe.query_report.set_filter_value("period", "");
+	} else if (period && period !== "Custom") {
+		let expected = resolve_period_dates(period);
+		let value = field === "from_date" ? from_date : to_date;
+		if (expected && expected[field] !== value) {
+			frappe.query_report.set_filter_value("period", "Custom");
+		}
+	} else if (!period && (from_date || to_date)) {
+		frappe.query_report.set_filter_value("period", "Custom");
+	}
+	frappe.query_report.refresh();
+}
+
 frappe.query_reports["BOM Release TAT"] = {
 	filters: [
+		{
+			fieldname: "view",
+			label: __("View"),
+			fieldtype: "Select",
+			options: ["Batch Summary", "Modification History"],
+			default: "Batch Summary",
+			reqd: 1,
+			on_change: () => frappe.query_report.refresh(),
+		},
 		{
 			fieldname: "period",
 			label: __("Period"),
@@ -76,6 +121,7 @@ frappe.query_reports["BOM Release TAT"] = {
 				"Custom",
 			],
 			default: "",
+			description: __("Batch Summary: SO approval date. Modification History: receipt date."),
 			on_change: function () {
 				let period = frappe.query_report.get_filter_value("period");
 				if (period && period !== "Custom") {
@@ -96,143 +142,130 @@ frappe.query_reports["BOM Release TAT"] = {
 			label: __("From Date"),
 			fieldtype: "Date",
 			width: "100",
-			on_change: function () {
-				let period = frappe.query_report.get_filter_value("period");
-				let from_date = frappe.query_report.get_filter_value("from_date");
-				let to_date = frappe.query_report.get_filter_value("to_date");
-				if (!from_date && !to_date) {
-					if (period === "Custom") frappe.query_report.set_filter_value("period", "");
-				} else if (period && period !== "Custom") {
-					let expected = resolve_period_dates(period);
-					if (expected && expected.from_date !== from_date) {
-						frappe.query_report.set_filter_value("period", "Custom");
-					}
-				} else if (!period && (from_date || to_date)) {
-					frappe.query_report.set_filter_value("period", "Custom");
-				}
-				frappe.query_report.refresh();
-			},
+			on_change: () => bom_tat_date_change("from_date"),
 		},
 		{
 			fieldname: "to_date",
 			label: __("To Date"),
 			fieldtype: "Date",
 			width: "100",
-			on_change: function () {
-				let period = frappe.query_report.get_filter_value("period");
-				let from_date = frappe.query_report.get_filter_value("from_date");
-				let to_date = frappe.query_report.get_filter_value("to_date");
-				if (!from_date && !to_date) {
-					if (period === "Custom") frappe.query_report.set_filter_value("period", "");
-				} else if (period && period !== "Custom") {
-					let expected = resolve_period_dates(period);
-					if (expected && expected.to_date !== to_date) {
-						frappe.query_report.set_filter_value("period", "Custom");
-					}
-				} else if (!period && (from_date || to_date)) {
-					frappe.query_report.set_filter_value("period", "Custom");
-				}
-				frappe.query_report.refresh();
-			},
+			on_change: () => bom_tat_date_change("to_date"),
+		},
+		{
+			fieldname: "sales_order",
+			label: __("Sales Order"),
+			fieldtype: "Link",
+			options: "Sales Order",
+			on_change: () => frappe.query_report.refresh(),
+		},
+		{
+			fieldname: "batch",
+			label: __("Batch"),
+			fieldtype: "Link",
+			options: "Batch",
+			on_change: () => frappe.query_report.refresh(),
+		},
+		{
+			fieldname: "item",
+			label: __("Item Code"),
+			fieldtype: "Link",
+			options: "Item",
+			on_change: () => frappe.query_report.refresh(),
 		},
 		{
 			fieldname: "bom",
 			label: __("BOM"),
 			fieldtype: "Link",
 			options: "BOM",
-			width: "150",
-			on_change: () => frappe.query_report.refresh(),
-		},
-		{
-			fieldname: "item",
-			label: __("Item"),
-			fieldtype: "Link",
-			options: "Item",
-			width: "150",
 			on_change: () => frappe.query_report.refresh(),
 		},
 		{
 			fieldname: "branch",
 			label: __("Branch"),
-			fieldtype: "Select",
-			options: ["", "Sanand", "Rabale", "Nandikoor"],
-			width: "120",
+			fieldtype: "Link",
+			options: "Branch",
 			on_change: () => frappe.query_report.refresh(),
 		},
 		{
-			fieldname: "status",
-			label: __("Status"),
+			fieldname: "bom_status",
+			label: __("BOM Status"),
+			fieldtype: "Select",
+			options: ["", "Not Created", "Draft", "Approved"],
+			on_change: () => frappe.query_report.refresh(),
+		},
+		{
+			fieldname: "modification_status",
+			label: __("Modification Status"),
+			fieldtype: "Select",
+			options: ["", "No Modification", "Pending", "Completed", "Not Recorded"],
+			on_change: () => frappe.query_report.refresh(),
+		},
+		{
+			fieldname: "hold_status",
+			label: __("Hold Status"),
+			fieldtype: "Select",
+			options: ["", "On Hold", "Released", "Never Held"],
+			on_change: () => frappe.query_report.refresh(),
+		},
+		{
+			fieldname: "current_status",
+			label: __("Current Status"),
 			fieldtype: "MultiSelectList",
-			options: ["Draft", "Approved"],
-			default: ["Draft"],
-			get_data: function () {
-				return ["Draft", "Approved"].map((status) => ({
-					value: status,
-					label: __(status),
-					description: "",
-				}));
-			},
+			get_data: () =>
+				BOM_TAT_STATUSES.map((status) => ({ value: status, label: __(status), description: "" })),
 			on_change: () => frappe.query_report.refresh(),
 		},
 	],
 
 	onload: function (report) {
 		const me = frappe.query_reports["BOM Release TAT"];
-
-		let status = report.get_filter_value("status");
-		if (typeof status === "string") {
-			try {
-				status = JSON.parse(status);
-			} catch (error) {
-				status = [status];
-			}
-			report.set_filter_value("status", Array.isArray(status) ? status : [status]);
-		} else if (!status || !status.length) {
-			report.set_filter_value("status", ["Draft"]);
-		}
-
-		report.$report.off("click.bom_release_tat").on("click.bom_release_tat", ".dt-cell", function (e) {
+		report.$report.off("click.bom_release_tat").on("click.bom_release_tat", ".dt-cell", function () {
 			const col_idx = parseInt($(this).attr("data-col-index"), 10);
 			const row_idx = parseInt($(this).attr("data-row-index"), 10);
 			const col = report.datatable ? report.datatable.getColumn(col_idx) : null;
 			const row_data = (report.data || [])[row_idx];
-			if (col && col.fieldname === "modifications" && row_data && row_data.bom) {
-				me._open_timeline(row_data.bom);
+			if (col && col.fieldname === "modification_count" && row_data && row_data.batch) {
+				me._open_timeline(row_data.batch);
 			}
 		});
 	},
 
-	_open_timeline: function (bom) {
+	_open_timeline: function (batch) {
 		const dialog = new frappe.ui.Dialog({
-			title: __("BOM Timeline: {0}", [bom]),
+			title: __("Batch Timeline: {0}", [batch]),
+			size: "large",
 			fields: [{ fieldname: "timeline", fieldtype: "HTML" }],
 		});
-		dialog.fields_dict.timeline.$wrapper.html(`<div class="text-muted">${__("Loading timeline…")}</div>`);
+		const $wrapper = dialog.fields_dict.timeline.$wrapper;
+		$wrapper.html(`<div class="text-muted">${__("Loading timeline…")}</div>`);
 		dialog.show();
 		frappe.call({
-			method: "generate_item.generate_item.report.bom_release_tat.bom_release_tat.get_bom_timeline",
-			args: { bom },
+			method: "generate_item.generate_item.report.bom_release_tat.bom_release_tat.get_batch_timeline",
+			args: { batch },
 			callback: function (r) {
 				const rows = r.message || [];
 				if (!rows.length) {
-					dialog.fields_dict.timeline.$wrapper.html(`<div class="text-muted">${__("No timeline entries found.")}</div>`);
+					$wrapper.html(`<div class="text-muted">${__("No timeline entries found.")}</div>`);
 					return;
 				}
-				const body = rows.map((row) => `
+				const esc = (v) => frappe.utils.escape_html(v || "");
+				const body = rows
+					.map(
+						(row) => `
 					<tr>
-						<td>${frappe.utils.escape_html(row.event_type || "")}</td>
-						<td>${frappe.utils.escape_html(frappe.datetime.str_to_user(row.event_date) || "")}</td>
-						<td>${frappe.utils.escape_html(row.user_name || "")}</td>
-						<td>${frappe.utils.escape_html(row.state || "")}</td>
-						<td>${frappe.utils.escape_html(row.reason || "")}</td>
-					</tr>
-				`).join("");
-				dialog.fields_dict.timeline.$wrapper.html(`
+						<td>${esc(row.event_date ? frappe.datetime.str_to_user(row.event_date) : __("Pending"))}</td>
+						<td>${esc(row.event_type)}</td>
+						<td>${esc(row.reference)}</td>
+						<td>${esc(row.detail)}</td>
+					</tr>`
+					)
+					.join("");
+				$wrapper.html(`
 					<div class="table-responsive">
 						<table class="table table-bordered">
 							<thead><tr>
-								<th>${__("Event")}</th><th>${__("Date")}</th><th>${__("User")}</th>
-								<th>${__("State")}</th><th>${__("Reason")}</th>
+								<th>${__("Date/Time")}</th><th>${__("Event")}</th>
+								<th>${__("Reference")}</th><th>${__("Detail")}</th>
 							</tr></thead>
 							<tbody>${body}</tbody>
 						</table>
@@ -240,15 +273,26 @@ frappe.query_reports["BOM Release TAT"] = {
 				`);
 			},
 			error: function () {
-				dialog.fields_dict.timeline.$wrapper.html(`<div class="text-danger">${__("Could not load BOM timeline.")}</div>`);
+				$wrapper.html(`<div class="text-danger">${__("Could not load batch timeline.")}</div>`);
 			},
 		});
 	},
 
 	formatter: function (value, row, column, data, default_formatter) {
 		value = default_formatter(value, row, column, data);
-		if (data && column.fieldname === "pending_approval_days" && data.pending_approval_days > 0) {
-			value = `<span style="color:var(--red-500);font-weight:600">${value}</span>`;
+		if (!data) return value;
+
+		const raw = data[column.fieldname];
+		if (typeof raw === "string" && raw.endsWith(" (running)")) {
+			return `<span style="color:var(--orange-600);font-weight:600">${value}</span>`;
+		}
+		if (column.fieldname === "current_status" || (column.fieldname === "status" && data.cycle_number)) {
+			const color =
+				BOM_TAT_STATUS_COLORS[raw] || { Pending: "red", Completed: "green" }[raw] || "gray";
+			return `<span class="indicator-pill ${color}">${value}</span>`;
+		}
+		if (column.fieldname === "modification_count" && data.batch) {
+			return `<a title="${__("Open batch timeline")}" style="cursor:pointer">${value}</a>`;
 		}
 		return value;
 	},

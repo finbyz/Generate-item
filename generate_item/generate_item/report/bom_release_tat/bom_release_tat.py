@@ -1,214 +1,585 @@
 # Copyright (c) 2026, Finbyz and contributors
 # For license information, please see license.txt
 
+"""BOM Release TAT (BOM Approval TAT BRD).
+
+Batch Summary view: one row per Batch, Sales Order approval -> BOM approval.
+  Stage 1  Effective start (SO approval, or hold-reset modification receipt) -> BOM creation
+  Stage 2  BOM creation -> initial BOM approval
+  Stage 3  Modification receipt -> modified BOM approval (latest cycle shown here)
+Modification History view: one row per modification cycle.
+
+All TAT is calendar time (24 x 7). Running TAT is measured to now and labelled.
+Event timestamps come from workflow history, the Version log and the capture
+DocTypes, never from a document's `modified` field.
+"""
+
+import datetime
+
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_months, date_diff, get_datetime, getdate, nowdate, today
+from frappe.utils import add_days, add_months, get_datetime, getdate, now_datetime, nowdate
+
+from generate_item.utils.bom_tat import HISTORY, HOLD, format_duration, seconds_between
+
+RUNNING = " (running)"
+STATUSES = [
+	"Pending Creation",
+	"On Hold",
+	"Draft",
+	"Approved",
+	"Modification Pending",
+	"Modification Completed",
+]
 
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	columns = get_columns()
-	data = get_data(filters)
-	return columns, data, None, None, get_report_summary(data)
+	resolve_dates(filters)
+
+	if filters.get("view") == "Modification History":
+		data = get_history_data(filters)
+		return get_history_columns(), data, None, None, get_history_summary(data)
+
+	data = get_batch_data(filters)
+	return get_batch_columns(), data, None, None, get_batch_summary(data)
 
 
-def get_columns():
+# ---------------------------------------------------------------------------
+# Columns
+# ---------------------------------------------------------------------------
+
+
+def col(label, fieldname, fieldtype="Data", options=None, width=120, hidden=0):
+	column = {"label": _(label), "fieldname": fieldname, "fieldtype": fieldtype, "width": width}
+	if options:
+		column["options"] = options
+	if hidden:
+		column["hidden"] = 1
+	return column
+
+
+# Batch Summary columns hidden after the 02-12-2026 review (kept in the data and the code)
+BATCH_HIDDEN = {
+	"sales_order_item", "effective_start",
+	"hold_status", "hold_start", "hold_release", "hold_reason", "reset_modification",
+	"modification_count", "latest_modification", "cycle_number",
+	"modification_reference", "modification_receipt", "bom_modification_date", "modified_bom_approval", "stage3_tat",
+	"stage1_hrs", "stage2_hrs", "initial_hrs", "stage3_hrs",
+}
+
+
+def get_batch_columns():
+	columns = [
+		col("Batch", "batch", "Link", "Batch", 140),
+		col("Sales Order", "sales_order", "Link", "Sales Order", 120),
+		col("SO Line", "so_line", "Int", width=70),
+		col("Sales Order Item Ref", "sales_order_item", width=110),
+		col("Item Code", "item_code", "Link", "Item", 150),
+		col("Item Name", "item_name", width=180),
+		col("Branch", "branch", "Link", "Branch", 90),
+		col("BOM", "bom", "Link", "BOM", 170),
+		col("BOM Status", "bom_status", width=100),
+		col("Current Status", "current_status", width=160),
+		col("SO Approval", "so_approval", "Datetime", width=150),
+		col("Effective Stage 1 Start", "effective_start", "Datetime", width=150),
+		col("BOM Creation", "bom_creation", "Datetime", width=150),
+		col("BOM Approval", "bom_approval", "Datetime", width=150),
+		col("Pending BOM Creation", "stage1_tat", width=150),
+		col("Pending BOM Approval", "stage2_tat", width=150),
+		col("Total TAT", "initial_tat", width=150),
+		col("Last Modification ID", "last_modification_id", "Link", "Order Modification Request", 140),
+		col("Last Modification Date", "last_modification_date", "Datetime", width=150),
+		col("Final TAT", "final_tat", width=160),
+		col("Hold Status", "hold_status", width=90),
+		col("Hold Start", "hold_start", "Datetime", width=150),
+		col("Hold Release", "hold_release", "Datetime", width=150),
+		col("Hold Reason", "hold_reason", "Small Text", width=180),
+		col("Stage 1 Reset By", "reset_modification", "Link", "Order Modification Request", 130),
+		col("Modifications", "modification_count", "Int", width=105),
+		col("Latest Modification ID", "latest_modification", "Link", HISTORY, 150),
+		col("Cycle No", "cycle_number", "Int", width=75),
+		col("Modification Ref", "modification_reference", "Link", "Order Modification Request", 130),
+		col("Modification Receipt", "modification_receipt", "Datetime", width=150),
+		col("BOM Modification Date", "bom_modification_date", "Datetime", width=150),
+		col("Modified BOM Approval", "modified_bom_approval", "Datetime", width=150),
+		col("Latest Stage 3 TAT", "stage3_tat", width=150),
+		col("Stage 1 (Hrs)", "stage1_hrs", "Float", width=95),
+		col("Stage 2 (Hrs)", "stage2_hrs", "Float", width=95),
+		col("Initial TAT (Hrs)", "initial_hrs", "Float", width=105),
+		col("Latest Stage 3 (Hrs)", "stage3_hrs", "Float", width=115),
+	]
+	for c in columns:
+		if c["fieldname"] in BATCH_HIDDEN:
+			c["hidden"] = 1
+	return columns
+
+
+def get_history_columns():
 	return [
-		{"label": _("BOM"), "fieldname": "bom", "fieldtype": "Link", "options": "BOM", "width": 180},
-		{"label": _("Item Code"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 150},
-		{"label": _("Item Name"), "fieldname": "item_name", "fieldtype": "Data", "width": 200},
-		{"label": _("Branch"), "fieldname": "branch", "fieldtype": "Data", "width": 110},
-		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 120},
-		{"label": _("Created By"), "fieldname": "created_by", "fieldtype": "Data", "width": 160},
-		{"label": _("Created Date"), "fieldname": "created_date", "fieldtype": "Date", "width": 110},
-		{"label": _("Approved Date"), "fieldname": "approved_date", "fieldtype": "Date", "width": 110},
-		{"label": _("Pending Approval Days"), "fieldname": "pending_approval_days", "fieldtype": "Int", "width": 140},
-		{"label": _("Approval Within Days"), "fieldname": "approval_within_days", "fieldtype": "Int", "width": 140},
-		{"label": _("Approval TAT (Hrs)"), "fieldname": "approval_tat_hrs", "fieldtype": "Float", "width": 130},
-		{"label": _("Modifications"), "fieldname": "modifications", "fieldtype": "Int", "width": 110},
-		{"label": _("Last Modification"), "fieldname": "last_modification", "fieldtype": "Link", "options": "Bom Modification Request", "width": 180},
-		{"label": _("Last Mod Date"), "fieldname": "last_mod_date", "fieldtype": "Date", "width": 110},
-		{"label": _("Last Mod By"), "fieldname": "last_mod_by", "fieldtype": "Data", "width": 150},
-		{"label": _("Last Mod Reason"), "fieldname": "last_mod_reason", "fieldtype": "Small Text", "width": 200},
-		{"label": _("Days Since Last Mod"), "fieldname": "days_since_last_mod", "fieldtype": "Int", "width": 140},
+		col("Modification Record ID", "name", "Link", HISTORY, 150),
+		col("Batch", "batch", "Link", "Batch", 140),
+		col("Sales Order", "sales_order", "Link", "Sales Order", 120),
+		col("Sales Order Item Ref", "sales_order_item", width=110),
+		col("Item Code", "item_code", "Link", "Item", 150),
+		col("Item Name", "item_name", width=180),
+		col("Cycle No", "cycle_number", "Int", width=75),
+		col("Modification Ref", "order_modification_request", "Link", "Order Modification Request", 130),
+		col("Modification Receipt", "modification_receipt", "Datetime", width=150),
+		col("BOM", "bom", "Link", "BOM", 170),
+		col("BOM Revision (BMR)", "bom_modification_request", "Link", "Bom Modification Request", 180),
+		col("BOM State at Receipt", "bom_state_at_receipt", width=100),
+		col("BOM Modification Date", "bom_modification_date", "Datetime", width=150),
+		col("BOM Reapproval Date", "bom_reapproval_date", "Datetime", width=150),
+		col("Modification TAT", "modification_tat", width=150),
+		col("Modification TAT (Hrs)", "modification_hrs", "Float", width=120),
+		col("Status", "status", width=95),
+		col("Captured By", "source", width=95),
 	]
 
 
-def get_data(filters):
-	conditions, values = get_conditions(filters)
+# ---------------------------------------------------------------------------
+# Batch Summary
+# ---------------------------------------------------------------------------
+
+
+def get_batch_data(filters):
+	conditions, values = get_batch_conditions(filters)
 	rows = frappe.db.sql(
 		f"""
-		WITH state_history AS (
-			SELECT
-				parent,
-				MIN(CASE WHEN workflow_state = 'Approved' THEN modification_time END) AS first_approved_at,
-				MIN(CASE WHEN workflow_state = 'Draft' THEN modification_time END) AS first_draft_at
-			FROM `tabState Change Items`
-			WHERE parenttype = 'BOM'
-				AND workflow_state IN ('Draft', 'Approved')
-			GROUP BY parent
-		),
-		modification_counts AS (
-			SELECT bom, COUNT(*) AS modification_count
-			FROM `tabBom Modification Request`
-			WHERE docstatus = 1
-			GROUP BY bom
-		),
-		modification_ranked AS (
-			SELECT
-				m.bom,
-				m.name,
-				m.creation,
-				m.owner,
-				m.workflow_state,
-				m.reason_for_change,
-				ROW_NUMBER() OVER (
-					PARTITION BY m.bom
-					ORDER BY m.creation DESC, m.name DESC
-				) AS rn
-			FROM `tabBom Modification Request` m
-			WHERE m.docstatus = 1
-		),
-		modification_summary AS (
-			SELECT
-				modification_ranked.*,
-				modification_counts.modification_count
-			FROM modification_ranked
-			INNER JOIN modification_counts ON modification_counts.bom = modification_ranked.bom
-			WHERE modification_ranked.rn = 1
-		)
 		SELECT
-			b.name AS bom,
+			b.name AS batch,
 			b.item AS item_code,
 			b.item_name,
-			b.branch,
-			b.workflow_state AS status,
-			COALESCE(created_user.full_name, b.owner) AS created_by,
-			DATE(b.creation) AS created_date,
-			DATE(state_history.first_approved_at) AS approved_date,
-			state_history.first_approved_at,
-			state_history.first_draft_at,
-			COALESCE(modification_summary.modification_count, 0) AS modifications,
-			modification_summary.name AS last_modification,
-			DATE(modification_summary.creation) AS last_mod_date,
-			COALESCE(modified_user.full_name, modification_summary.owner) AS last_mod_by,
-			modification_summary.workflow_state AS last_mod_state,
-			modification_summary.reason_for_change AS last_mod_reason
-		FROM `tabBOM` b
-		LEFT JOIN state_history ON state_history.parent = b.name
-		LEFT JOIN modification_summary ON modification_summary.bom = b.name
-		LEFT JOIN `tabUser` created_user ON created_user.name = b.owner
-		LEFT JOIN `tabUser` modified_user ON modified_user.name = modification_summary.owner
-		WHERE 1 = 1
+			so.name AS sales_order,
+			so.branch,
+			soi.name AS sales_order_item,
+			soi.idx AS so_line,
+			soi.line_status,
+			bom.name AS bom,
+			bom.creation AS bom_creation,
+			bom.docstatus AS bom_docstatus
+		FROM `tabBatch` b
+		INNER JOIN `tabSales Order` so
+			ON so.name = b.reference_name AND so.docstatus = 1
+		LEFT JOIN `tabSales Order Item` soi
+			ON soi.name = (
+				SELECT x.name FROM `tabSales Order Item` x
+				WHERE x.parent = so.name AND x.parenttype = 'Sales Order' AND x.custom_batch_no = b.name
+				ORDER BY x.idx LIMIT 1
+			)
+		LEFT JOIN `tabBOM` bom
+			ON bom.name = (
+				SELECT y.name FROM `tabBOM` y
+				WHERE y.custom_batch_no = b.name AND y.item = b.item AND y.docstatus < 2
+				ORDER BY y.creation LIMIT 1
+			)
+		WHERE b.reference_doctype = 'Sales Order'
 			{conditions}
-		ORDER BY b.creation DESC, b.name
+		ORDER BY so.name DESC, soi.idx, b.name
 		""",
 		values,
 		as_dict=True,
 	)
-
 	if not rows:
 		return []
 
-	today_date = getdate(today())
+	so_approval = get_approval_times("Sales Order", {r.sales_order for r in rows})
+	bom_approval = get_approval_times("BOM", {r.bom for r in rows if r.bom})
+	batches = {r.batch for r in rows}
+	holds = get_latest_by_batch(HOLD, batches, order_by="creation")
+	resets = get_resets(batches)
+	cycles, cycle_counts = get_cycles(batches)
+	cycle_sums = get_cycle_sums(batches)
+	now = now_datetime()
+
 	data = []
-	for row in rows:
-		created_date = getdate(row.created_date)
-		approved_date = getdate(row.approved_date) if row.approved_date else None
-		pending_days = 0 if approved_date else date_diff(today_date, created_date)
-		approval_days = date_diff(approved_date, created_date) if approved_date else 0
-		approval_tat_hrs = None
-		if row.first_draft_at and row.first_approved_at:
-			approval_tat_hrs = round(
-				(get_datetime(row.first_approved_at) - get_datetime(row.first_draft_at)).total_seconds() / 3600,
-				2,
-			)
+	for r in rows:
+		r.so_approval = so_approval.get(r.sales_order)
+		r.bom_approval = bom_approval.get(r.bom) if r.bom else None
+		r.bom_status = "Not Created" if not r.bom else ("Approved" if r.bom_docstatus == 1 else "Draft")
 
-		last_mod_date = getdate(row.last_mod_date) if row.last_mod_date else None
-		data.append({
-			"bom": row.bom,
-			"item_code": row.item_code,
-			"item_name": row.item_name,
-			"branch": row.branch,
-			"status": row.status,
-			"created_by": row.created_by,
-			"created_date": created_date,
-			"approved_date": approved_date,
-			"pending_approval_days": pending_days,
-			"approval_within_days": approval_days,
-			"approval_tat_hrs": approval_tat_hrs,
-			"modifications": row.modifications,
-			"last_modification": row.last_modification,
-			"last_mod_date": last_mod_date,
-			"last_mod_by": row.last_mod_by,
-			"last_mod_state": row.last_mod_state,
-			"last_mod_reason": row.last_mod_reason,
-			"days_since_last_mod": date_diff(today_date, last_mod_date) if last_mod_date else None,
-		})
+		# Effective Stage 1 start: the hold-reset receipt applies only if it came before BOM creation.
+		reset = latest_valid_reset(resets.get(r.batch), r.bom_creation)
+		r.effective_start = reset.reset_at if reset else r.so_approval
+		r.reset_modification = reset.reset_modification if reset else None
 
-	return data
+		hold = holds.get(r.batch)
+		if hold:
+			r.hold_status = hold.hold_status
+			r.hold_start = hold.hold_start
+			r.hold_release = hold.hold_release
+			r.hold_reason = hold.hold_reason
 
+		set_initial_tat(r, now)
 
-def get_report_summary(data):
-	draft_rows = [row for row in data if row.get("status") == "Draft"]
-	approved_days = [
-		row.get("approval_within_days", 0)
-		for row in data
-		if row.get("approved_date")
-	]
-	average_approval_days = sum(approved_days) / len(approved_days) if approved_days else 0
-	oldest_pending = max(
-		(row.get("pending_approval_days", 0) for row in draft_rows),
-		default=0,
-	)
+		cycle = cycles.get(r.batch)
+		r.modification_count = cycle_counts.get(r.batch, 0)
+		if cycle:
+			r.latest_modification = cycle.name
+			r.cycle_number = cycle.cycle_number
+			r.modification_reference = cycle.order_modification_request
+			r.modification_receipt = cycle.modification_receipt
+			r.bom_modification_date = cycle.bom_modification_date
+			r.modified_bom_approval = cycle.bom_reapproval_date
+			r.modification_status = cycle.status
+			if cycle.status == "Completed":
+				r.stage3_secs = cycle.modification_tat_seconds
+				r.stage3_tat = format_duration(r.stage3_secs)
+			elif cycle.status == "Not Recorded":
+				r.stage3_tat = _("Not recorded")
+			else:
+				r.stage3_secs = seconds_between(cycle.modification_receipt, now)
+				r.stage3_tat = running(r.stage3_secs)
+			r.stage3_hrs = to_hours(r.stage3_secs)
 
-	return [
-		{"value": len(draft_rows), "label": _("Draft Pending"), "datatype": "Int", "indicator": "orange"},
-		{"value": round(average_approval_days, 2), "label": _("Avg Approval Days"), "datatype": "Float", "indicator": "blue"},
-		{"value": oldest_pending, "label": _("Oldest Pending (days)"), "datatype": "Int", "indicator": "red" if oldest_pending else "blue"},
-		{"value": sum(row.get("modifications", 0) for row in data), "label": _("Total Modifications"), "datatype": "Int", "indicator": "blue"},
-	]
+		r.last_modification_id = cycle.order_modification_request if cycle else None
+		r.last_modification_date = cycle.modification_receipt if cycle else None
+		set_final_tat(r, cycle_sums.get(r.batch), now)
+
+		r.current_status = get_current_status(r)
+		data.append(r)
+
+	return apply_batch_filters(data, filters)
 
 
-def resolve_period(period):
-	import datetime
+def set_initial_tat(r, now):
+	stage1_running = stage2_running = False
 
-	today_date = getdate(nowdate())
-	if not period or period == "Custom":
-		return None, None
+	if r.effective_start and r.bom_creation:
+		r.stage1_secs = seconds_between(r.effective_start, r.bom_creation)
+	elif r.effective_start and not r.bom:
+		r.stage1_secs = seconds_between(r.effective_start, now)
+		stage1_running = True
 
-	if period == "Today":
-		return today_date, today_date
-	elif period == "This Week":
-		start = today_date - datetime.timedelta(days=today_date.weekday())
-		return start, today_date
-	elif period == "Last Week":
-		start = today_date - datetime.timedelta(days=today_date.weekday() + 7)
-		return start, start + datetime.timedelta(days=6)
-	elif period == "This Month":
-		return today_date.replace(day=1), today_date
-	elif period == "Last Month":
-		last_day_prev_month = today_date.replace(day=1) - datetime.timedelta(days=1)
-		return last_day_prev_month.replace(day=1), last_day_prev_month
-	elif period == "This Quarter":
-		return add_months(today_date, -3), today_date
-	elif period == "Last Quarter":
-		this_q_start = add_months(today_date, -3)
-		last_q_end = add_days(this_q_start, -1)
-		return add_months(this_q_start, -3), last_q_end
-	elif period == "This Year":
-		return today_date.replace(month=1, day=1), today_date
-	elif period == "Last Year":
-		start = today_date.replace(year=today_date.year - 1, month=1, day=1)
-		return start, today_date.replace(year=today_date.year - 1, month=12, day=31)
-	return None, None
+	if r.bom_creation and r.bom_approval:
+		r.stage2_secs = seconds_between(r.bom_creation, r.bom_approval)
+	elif r.bom_creation and r.bom_docstatus == 0:
+		r.stage2_secs = seconds_between(r.bom_creation, now)
+		stage2_running = True
+
+	# A BOM created before the SO approval (migrated data) gives a negative Stage 1: leave blank.
+	for stage in ("stage1_secs", "stage2_secs"):
+		if r.get(stage) is not None and r.get(stage) < 0:
+			r[stage] = None
+
+	r.stage1_tat = running(r.stage1_secs) if stage1_running else format_duration(r.stage1_secs)
+	r.stage2_tat = running(r.stage2_secs) if stage2_running else format_duration(r.stage2_secs)
+	r.stage1_hrs = to_hours(r.stage1_secs)
+	r.stage2_hrs = to_hours(r.stage2_secs)
+
+	if r.stage1_secs is not None and (r.stage2_secs is not None or stage1_running):
+		r.initial_secs = r.stage1_secs + (r.stage2_secs or 0)
+		is_running = stage1_running or stage2_running
+		r.initial_tat = running(r.initial_secs) if is_running else format_duration(r.initial_secs)
+		r.initial_hrs = to_hours(r.initial_secs)
+	r.tat_running = stage1_running or stage2_running
 
 
-def get_conditions(filters):
-	filters = frappe._dict(filters or {})
+def get_cycle_sums(batches):
+	"""Per batch: all modification cycles, for Final TAT."""
+	out = {}
+	for chunk in chunks(list(batches)):
+		for row in frappe.get_all(
+			HISTORY, filters={"batch": ["in", chunk]},
+			fields=["batch", "status", "modification_receipt", "modification_tat_seconds"],
+		):
+			out.setdefault(row.batch, []).append(row)
+	return out
+
+
+def set_final_tat(r, cycles, now):
+	"""Final TAT = Total TAT (SO approval -> BOM approval) + each modification cycle
+	(OMR approval -> BMR approval). A pending cycle counts to now and marks it running."""
+	if r.get("initial_secs") is None:
+		return
+	running_flag = bool(r.get("tat_running"))
+	periods = []
+	for c in cycles or []:
+		if not c.modification_receipt:
+			continue
+		start = get_datetime(c.modification_receipt)
+		if c.status == "Completed" and c.modification_tat_seconds is not None:
+			periods.append((start, start + datetime.timedelta(seconds=c.modification_tat_seconds)))
+		elif c.status == "Pending":
+			periods.append((start, get_datetime(now)))
+			running_flag = True
+	# Two changes open at the same time share those hours: count them once.
+	total = r.initial_secs
+	merged_end = None
+	for start, end in sorted(periods):
+		if merged_end and start < merged_end:
+			if end > merged_end:
+				total += (end - merged_end).total_seconds()
+				merged_end = end
+		else:
+			total += max((end - start).total_seconds(), 0)
+			merged_end = end
+	r.final_secs = total
+	r.final_tat = running(total) if running_flag else format_duration(total)
+
+
+def get_current_status(r):
+	if r.hold_status == "Open":
+		return "On Hold"
+	if r.modification_status == "Pending":
+		return "Modification Pending"
+	if not r.bom:
+		return "Pending Creation"
+	if r.bom_status == "Draft":
+		return "Draft"
+	if r.modification_status == "Completed":
+		return "Modification Completed"
+	return "Approved"
+
+
+def apply_batch_filters(data, filters):
+	from_dt = get_datetime(filters.from_date) if filters.get("from_date") else None
+	to_dt = get_datetime(add_days(filters.to_date, 1)) if filters.get("to_date") else None
+	statuses = parse_multi(filters.get("current_status"))
+
+	def keep(r):
+		if from_dt and (not r.so_approval or get_datetime(r.so_approval) < from_dt):
+			return False
+		if to_dt and (not r.so_approval or get_datetime(r.so_approval) >= to_dt):
+			return False
+		if filters.get("bom_status") and r.bom_status != filters.bom_status:
+			return False
+		if filters.get("modification_status"):
+			if filters.modification_status == "No Modification":
+				if r.modification_count:
+					return False
+			elif r.modification_status != filters.modification_status:
+				return False
+		if filters.get("hold_status"):
+			hold = {"Open": "On Hold", "Released": "Released"}.get(r.hold_status, "Never Held")
+			if hold != filters.hold_status:
+				return False
+		if statuses and r.current_status not in statuses:
+			return False
+		return True
+
+	return [r for r in data if keep(r)]
+
+
+def get_branch_restriction():
+	"""Branches the user may see, or None when not restricted (raw SQL skips user permissions)."""
+	perms = frappe.permissions.get_user_permissions(frappe.session.user).get("Branch")
+	if not perms:
+		return None
+	return [p.get("doc") for p in perms if p.get("doc")] or [""]
+
+
+def branch_clause(alias, values):
+	branches = get_branch_restriction()
+	if branches is None:
+		return ""
+	values["allowed_branches"] = tuple(branches)
+	strict = frappe.db.get_single_value("System Settings", "apply_strict_user_permissions")
+	empty = "" if strict else f" OR IFNULL({alias}.branch, '') = ''"
+	return f"AND ({alias}.branch IN %(allowed_branches)s{empty})"
+
+
+def get_batch_conditions(filters):
 	conditions, values = [], {}
+	for key, clause in (
+		("sales_order", "so.name = %(sales_order)s"),
+		("batch", "b.name = %(batch)s"),
+		("item", "b.item = %(item)s"),
+		("branch", "so.branch = %(branch)s"),
+		("bom", """EXISTS (SELECT 1 FROM `tabBOM` z WHERE z.name = %(bom)s
+			AND z.custom_batch_no = b.name AND z.item = b.item)"""),
+	):
+		if filters.get(key):
+			conditions.append(f"AND {clause}")
+			values[key] = filters.get(key)
+	conditions.append(branch_clause("so", values))
+	return " ".join(conditions), values
 
+
+def get_batch_summary(data):
+	def avg_hours(key):
+		values = [r.get(key) for r in data if r.get(key) is not None and not r.get("tat_running")]
+		return round(sum(values) / len(values), 1) if values else 0
+
+	count = lambda status: sum(1 for r in data if r.current_status == status)  # noqa: E731
+	return [
+		{"value": len(data), "label": _("Batches"), "datatype": "Int", "indicator": "blue"},
+		{"value": count("Pending Creation"), "label": _("Pending Creation"), "datatype": "Int", "indicator": "orange"},
+		{"value": count("Draft"), "label": _("BOM in Draft"), "datatype": "Int", "indicator": "orange"},
+		{"value": count("On Hold"), "label": _("On Hold"), "datatype": "Int", "indicator": "red"},
+		{"value": count("Modification Pending"), "label": _("Modification Pending"), "datatype": "Int", "indicator": "red"},
+		{"value": avg_hours("stage1_hrs"), "label": _("Avg Stage 1 (Hrs, completed)"), "datatype": "Float", "indicator": "blue"},
+		{"value": avg_hours("stage2_hrs"), "label": _("Avg Stage 2 (Hrs, completed)"), "datatype": "Float", "indicator": "blue"},
+		{"value": avg_hours("initial_hrs"), "label": _("Avg Initial TAT (Hrs, completed)"), "datatype": "Float", "indicator": "green"},
+	]
+
+
+# ---------------------------------------------------------------------------
+# Modification History
+# ---------------------------------------------------------------------------
+
+
+def get_history_data(filters):
+	conditions, values = [], {}
+	for key, clause in (
+		("sales_order", "h.sales_order = %(sales_order)s"),
+		("batch", "h.batch = %(batch)s"),
+		("item", "h.item_code = %(item)s"),
+		("bom", "h.bom = %(bom)s"),
+		("branch", "so.branch = %(branch)s"),
+		("from_date", "h.modification_receipt >= %(from_date)s"),
+		("to_date", "h.modification_receipt < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)"),
+	):
+		if filters.get(key):
+			conditions.append(f"AND {clause}")
+			values[key] = filters.get(key)
+	conditions.append(branch_clause("so", values))
+	if filters.get("modification_status") in ("Pending", "Completed", "Not Recorded"):
+		conditions.append("AND h.status = %(modification_status)s")
+		values["modification_status"] = filters.modification_status
+
+	rows = frappe.db.sql(
+		f"""
+		SELECT h.*
+		FROM `tab{HISTORY}` h
+		LEFT JOIN `tabSales Order` so ON so.name = h.sales_order
+		WHERE 1 = 1 {" ".join(conditions)}
+		ORDER BY h.batch, h.cycle_number
+		""",
+		values,
+		as_dict=True,
+	)
+	now = now_datetime()
+	for r in rows:
+		if r.status == "Not Recorded":
+			secs = None
+		elif r.status == "Pending":
+			secs = seconds_between(r.modification_receipt, now)
+			r.modification_tat = running(secs)
+		else:
+			secs = r.modification_tat_seconds
+		r.modification_hrs = to_hours(secs)
+	return rows
+
+
+def get_history_summary(data):
+	completed = [r.modification_hrs for r in data if r.status == "Completed" and r.modification_hrs is not None]
+	return [
+		{"value": len(data), "label": _("Modification Cycles"), "datatype": "Int", "indicator": "blue"},
+		{"value": sum(1 for r in data if r.status == "Pending"), "label": _("Pending"), "datatype": "Int", "indicator": "red"},
+		{"value": len(completed), "label": _("Completed"), "datatype": "Int", "indicator": "green"},
+		{
+			"value": round(sum(completed) / len(completed), 1) if completed else 0,
+			"label": _("Avg Modification TAT (Hrs)"),
+			"datatype": "Float",
+			"indicator": "blue",
+		},
+	]
+
+
+# ---------------------------------------------------------------------------
+# Data helpers
+# ---------------------------------------------------------------------------
+
+
+def get_approval_times(doctype, names):
+	"""First workflow 'Approved' entry per document, else the docstatus 0 -> 1 Version event."""
+	names = list(filter(None, names))
+	if not names:
+		return {}
+	result = {}
+	for chunk in chunks(names):
+		for row in frappe.db.sql(
+			f"""
+			SELECT s.parent, MIN(s.modification_time) AS t FROM `tabState Change Items` s
+			INNER JOIN `tab{doctype}` d ON d.name = s.parent
+			WHERE s.parenttype = %(dt)s AND s.workflow_state = 'Approved' AND s.parent IN %(names)s
+				AND s.modification_time >= d.creation
+			GROUP BY s.parent
+			""",
+			{"dt": doctype, "names": tuple(chunk)},
+			as_dict=True,
+		):
+			result[row.parent] = row.t
+
+	missing = [n for n in names if n not in result]
+	for chunk in chunks(missing):
+		for row in frappe.db.sql(
+			"""
+			SELECT docname, MIN(creation) AS t FROM `tabVersion`
+			WHERE ref_doctype = %(dt)s AND docname IN %(names)s AND data LIKE %(pattern)s
+			GROUP BY docname
+			""",
+			{"dt": doctype, "names": tuple(chunk), "pattern": '%["docstatus",0,1]%'},
+			as_dict=True,
+		):
+			result[row.docname] = row.t
+	return result
+
+
+def get_latest_by_batch(doctype, batches, order_by):
+	latest = {}
+	for chunk in chunks(list(batches)):
+		for row in frappe.get_all(doctype, filters={"batch": ["in", chunk]}, fields=["*"], order_by=f"{order_by} asc"):
+			latest[row.batch] = row
+	return latest
+
+
+def get_resets(batches):
+	resets = {}
+	for chunk in chunks(list(batches)):
+		for row in frappe.get_all(
+			HOLD,
+			filters={"batch": ["in", chunk], "reset_applied": 1},
+			fields=["batch", "reset_at", "reset_modification"],
+			order_by="reset_at asc",
+		):
+			resets.setdefault(row.batch, []).append(row)
+	return resets
+
+
+def latest_valid_reset(resets, bom_creation):
+	valid = [
+		r for r in resets or []
+		if r.reset_at and (not bom_creation or get_datetime(r.reset_at) <= get_datetime(bom_creation))
+	]
+	return valid[-1] if valid else None
+
+
+def get_cycles(batches):
+	latest, counts = {}, {}
+	for chunk in chunks(list(batches)):
+		for row in frappe.get_all(
+			HISTORY, filters={"batch": ["in", chunk]}, fields=["*"], order_by="cycle_number asc"
+		):
+			latest[row.batch] = row
+			counts[row.batch] = counts.get(row.batch, 0) + 1
+	return latest, counts
+
+
+def chunks(items, size=1000):
+	for i in range(0, len(items), size):
+		yield items[i : i + size]
+
+
+def running(seconds):
+	return format_duration(seconds) + RUNNING if seconds is not None else None
+
+
+def to_hours(seconds):
+	return round(seconds / 3600, 2) if seconds is not None else None
+
+
+def parse_multi(value):
+	if not value:
+		return []
+	if isinstance(value, str):
+		value = frappe.parse_json(value) if value.strip().startswith("[") else value.split(",")
+	return [v.strip() for v in value if v and v.strip()]
+
+
+def resolve_dates(filters):
 	period = filters.get("period")
 	if period and period != "Custom":
 		p_from, p_to = resolve_period(period)
@@ -217,106 +588,76 @@ def get_conditions(filters):
 		if p_to and not filters.get("to_date"):
 			filters["to_date"] = p_to
 
-	if filters.get("from_date"):
-		conditions.append("AND b.creation >= %(from_date)s")
-		values["from_date"] = filters.from_date
-	if filters.get("to_date"):
-		conditions.append("AND b.creation < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)")
-		values["to_date"] = filters.to_date
-	if filters.get("bom"):
-		conditions.append("AND b.name = %(bom)s")
-		values["bom"] = filters.bom
-	if filters.get("item"):
-		conditions.append("AND (b.item = %(item)s OR b.item_name LIKE %(item_like)s)")
-		values["item"] = filters.item
-		values["item_like"] = f"%{filters.item}%"
-	if filters.get("branch"):
-		conditions.append("AND b.branch = %(branch)s")
-		values["branch"] = filters.branch
-	if filters.get("owner"):
-		conditions.append("AND b.owner = %(owner)s")
-		values["owner"] = filters.owner
 
-	status = filters.get("status")
-	if isinstance(status, str):
-		status = frappe.parse_json(status) if status.strip().startswith("[") else status.split(",")
-	if isinstance(status, str):
-		status = [status]
-	if status:
-		status = [value.strip() for value in status if value and value.strip()]
-		if status:
-			conditions.append("AND b.workflow_state IN %(status)s")
-			values["status"] = tuple(status)
+def resolve_period(period):
+	import datetime
 
-	conditions.extend([
-		"AND LEFT(b.name, 5) != 'TEST-'",
-		"AND COALESCE(LEFT(b.item, 5), '') != 'TEST-'",
-		"AND COALESCE(LEFT(b.item_name, 5), '') != 'TEST-'",
-		"AND b.owner != 'Administrator'",
-		"AND LOWER(RIGHT(b.owner, LENGTH('@finbyz.tech'))) != '@finbyz.tech'",
-	])
+	today_date = getdate(nowdate())
+	if period == "Today":
+		return today_date, today_date
+	if period == "This Week":
+		return today_date - datetime.timedelta(days=today_date.weekday()), today_date
+	if period == "Last Week":
+		start = today_date - datetime.timedelta(days=today_date.weekday() + 7)
+		return start, start + datetime.timedelta(days=6)
+	if period == "This Month":
+		return today_date.replace(day=1), today_date
+	if period == "Last Month":
+		last_day_prev_month = today_date.replace(day=1) - datetime.timedelta(days=1)
+		return last_day_prev_month.replace(day=1), last_day_prev_month
+	if period == "This Quarter":
+		return add_months(today_date, -3), today_date
+	if period == "Last Quarter":
+		this_q_start = add_months(today_date, -3)
+		return add_months(this_q_start, -3), add_days(this_q_start, -1)
+	if period == "This Year":
+		return today_date.replace(month=1, day=1), today_date
+	if period == "Last Year":
+		return (
+			today_date.replace(year=today_date.year - 1, month=1, day=1),
+			today_date.replace(year=today_date.year - 1, month=12, day=31),
+		)
+	return None, None
 
-	return " " + " ".join(conditions), values
+
+# ---------------------------------------------------------------------------
+# Timeline dialog
+# ---------------------------------------------------------------------------
 
 
 @frappe.whitelist()
-def get_bom_timeline(bom: str):
-	if not frappe.has_permission("BOM", "read", bom):
-		frappe.throw(_("You do not have permission to view BOM {0}").format(bom), frappe.PermissionError)
+def get_batch_timeline(batch: str):
+	if not frappe.has_permission("Batch", "read", batch):
+		frappe.throw(_("You do not have permission to view Batch {0}").format(batch), frappe.PermissionError)
 
-	return frappe.db.sql(
-		"""
-		WITH first_approved AS (
-			SELECT parent, MIN(modification_time) AS approved_at
-			FROM `tabState Change Items`
-			WHERE parenttype = 'BOM' AND workflow_state = 'Approved' AND parent = %(bom)s
-			GROUP BY parent
-		)
-		SELECT
-			timeline.event_type,
-			timeline.event_date,
-			COALESCE(user.full_name, timeline.user_id) AS user_name,
-			timeline.state,
-			timeline.reason,
-			timeline.reference_name
-		FROM (
-			SELECT
-				'Created' AS event_type,
-				b.creation AS event_date,
-				b.owner AS user_id,
-				'Created' AS state,
-				NULL AS reason,
-				b.name AS reference_name
-			FROM `tabBOM` b
-			WHERE b.name = %(bom)s
-			UNION ALL
-			SELECT
-				'Approved',
-				sc.modification_time,
-				sc.username,
-				sc.workflow_state,
-				NULL,
-				sc.parent
-			FROM `tabState Change Items` sc
-			INNER JOIN first_approved ON first_approved.parent = sc.parent
-				AND first_approved.approved_at = sc.modification_time
-			WHERE sc.parent = %(bom)s
-				AND sc.parenttype = 'BOM'
-				AND sc.workflow_state = 'Approved'
-			UNION ALL
-			SELECT
-				'Modification Request',
-				m.creation,
-				m.owner,
-				m.workflow_state,
-				m.reason_for_change,
-				m.name
-			FROM `tabBom Modification Request` m
-			WHERE m.bom = %(bom)s AND m.docstatus = 1
-		) timeline
-		LEFT JOIN `tabUser` user ON user.name = timeline.user_id
-		ORDER BY timeline.event_date, timeline.event_type, timeline.reference_name
-		""",
-		{"bom": bom},
-		as_dict=True,
-	)
+	rows = get_batch_data(frappe._dict(batch=batch))
+	if not rows:
+		return []
+	r = rows[0]
+	events = [
+		(r.so_approval, _("Sales Order approved"), r.sales_order, None),
+		(r.bom_creation, _("BOM created (Draft)"), r.bom, r.stage1_tat and _("Stage 1: {0}").format(r.stage1_tat)),
+		(r.bom_approval, _("BOM approved"), r.bom, r.stage2_tat and _("Stage 2: {0}").format(r.stage2_tat)),
+	]
+	for hold in frappe.get_all(HOLD, filters={"batch": batch}, fields=["*"], order_by="creation asc"):
+		events.append((hold.hold_start, _("Hold started"), hold.hold_source_name or hold.name, hold.hold_reason))
+		if hold.reset_applied:
+			events.append((hold.reset_at, _("Stage 1 reset by modification"), hold.reset_modification, None))
+		if hold.hold_release:
+			events.append((hold.hold_release, _("Hold released"), hold.release_source_name or hold.name, None))
+	for cycle in frappe.get_all(HISTORY, filters={"batch": batch}, fields=["*"], order_by="cycle_number asc"):
+		label = _("Cycle {0}").format(cycle.cycle_number)
+		events.append((cycle.modification_receipt, _("{0}: modification received").format(label), cycle.order_modification_request, None))
+		if cycle.bom_modification_date:
+			events.append((cycle.bom_modification_date, _("{0}: BOM modified").format(label), cycle.bom_modification_request, None))
+		if cycle.bom_reapproval_date:
+			events.append((cycle.bom_reapproval_date, _("{0}: modified BOM approved").format(label), cycle.bom_modification_request or cycle.bom, _("Stage 3: {0}").format(cycle.modification_tat)))
+		else:
+			events.append((None, _("{0}: reapproval pending").format(label), cycle.bom_modification_request, None))
+
+	timed = sorted([e for e in events if e[0]], key=lambda e: get_datetime(e[0]))
+	untimed = [e for e in events if not e[0] and e[2]]
+	return [
+		{"event_date": e[0], "event_type": e[1], "reference": e[2], "detail": e[3]}
+		for e in timed + untimed
+	]
