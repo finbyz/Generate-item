@@ -542,20 +542,43 @@ def get_pattern_set_component_availability(
 			"warehouse_groups": wh_groups,
 		})
 
-	summary = {
-		"total_pattern_sets": len(hierarchy),
-		"total_groups": sum(len(ps["warehouse_groups"]) for ps in hierarchy),
-		"total_components": len(total_components_set),
-		"total_warehouses": len(total_warehouses_set),
-		"components_with_stock": components_with_stock_count,
-		"components_without_stock": components_without_stock_count,
-		"total_stock_qty": total_stock_qty,
-		"common_warehouse_stock": total_common_stock_qty,
-	}
+	summary = build_summary(hierarchy)
 
 	return {
 		"hierarchy": hierarchy,
 		"summary": summary,
+	}
+
+
+def build_summary(hierarchy):
+	"""Card values from the rows actually shown (after the zero-stock and search filters).
+
+	- Warehouse Groups: unique warehouses; several Pattern Sets in one warehouse count once.
+	- Components: unique component items inside each Pattern Set, added up over the sets.
+	- With / Without Stock: those components, with stock when any of its rows has a serial in stock.
+	"""
+	warehouses = set()
+	set_components = {}
+	total_stock = common_stock = 0.0
+	for ps in hierarchy:
+		for wh_g in ps["warehouse_groups"]:
+			warehouses.add(wh_g["warehouse"])
+			for comp in wh_g["components"]:
+				key = (ps["pattern_set"], comp["component_item"])
+				set_components[key] = set_components.get(key, False) or bool(comp["has_stock"])
+				total_stock += flt(comp["actual_qty"])
+				if wh_g["is_common"]:
+					common_stock += flt(comp["actual_qty"])
+	with_stock = sum(1 for v in set_components.values() if v)
+	return {
+		"total_pattern_sets": len(hierarchy),
+		"total_groups": len(warehouses),
+		"total_components": len(set_components),
+		"total_warehouses": len({w for w in warehouses if w}),
+		"components_with_stock": with_stock,
+		"components_without_stock": len(set_components) - with_stock,
+		"total_stock_qty": total_stock,
+		"common_warehouse_stock": common_stock,
 	}
 
 
