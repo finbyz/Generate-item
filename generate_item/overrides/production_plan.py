@@ -2019,6 +2019,20 @@ class ProductionPlan(_ProductionPlan):
     @frappe.whitelist()
     def make_material_request(self):
         """Create Material Requests grouped by Sales Order and Material Request Type"""
+        # Updated plans / plans with a Draft MR: only the pending qty is requested.
+        if not self.flags.get("pending_mr_flow") and self.docstatus == 1:
+            from generate_item.utils.production_plan import (
+                _is_pp_in_scope,
+                create_material_request_for_pending_items,
+            )
+
+            if _is_pp_in_scope(self):
+                result = create_material_request_for_pending_items(
+                    self.name, cint(self.get("submit_material_request"))
+                )
+                msgprint(result.get("message"))
+                return
+
         material_request_list = []
         material_request_map = {}
 
