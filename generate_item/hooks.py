@@ -81,6 +81,7 @@ doctype_js = {"Item" : "public/js/item.js",
               "Sales Invoice" : "public/js/sales_invoice.js",
               "Quality Inspection" : "public/js/quality_inspection.js",
               "Work Order" : "public/js/work_order.js",
+              "Customer" : "public/js/customer_supplier_workflow.js",
               "Supplier" : "public/js/customer_supplier_workflow.js",
               "Issue": "public/js/issue.js",
               "Employee":"public/js/employee.js",
@@ -360,9 +361,11 @@ doc_events = {
         "on_trash": "generate_item.mould_set_management.stock_guards.validate_serial_no_delete",
     },
     "Customer": {
-        # Customer approval runs through the standard Workflow "Customer Approval".
-        # The old cs_approval_status flow is Supplier only.
-        "validate": "generate_item.utils.customer.validate",
+        "validate": [
+            "generate_item.utils.customer.validate",
+            "generate_item.utils.customer_supplier_workflow.validate_customer",
+        ],
+        "onload": "generate_item.utils.customer_supplier_workflow.set_cs_onload",
     },
     "Supplier": {
         "validate": [

@@ -20,8 +20,6 @@ Uses frappe.tests.utils.FrappeTestCase with setUp/tearDown fixtures.
 All tests are isolated — settings & test records are rolled back after each test.
 """
 
-import unittest
-
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import cint
@@ -41,10 +39,6 @@ from generate_item.utils.customer_supplier_workflow import (
 )
 
 CS_SETTINGS = "Customer Supplier Workflow Settings"
-
-# The cs_approval_status flow is retired for Customer (approval runs through the
-# standard Workflow "Customer Approval"). These tests drove that flow via Customer.
-CUSTOMER_FLOW_RETIRED = "Customer approval moved to Workflow 'Customer Approval'"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helpers
@@ -160,17 +154,13 @@ class TestWorkflowActiveGuard(FrappeTestCase):
 		settings = _get_settings()
 		self.assertFalse(_is_workflow_active(settings, "customer"))
 
-	def test_customer_never_active_and_setting_is_reset(self):
+	def test_workflow_active_when_customer_enabled(self):
 		s = _get_settings_doc()
 		s.enable_customer_approval = 1
 		s.save(ignore_permissions=True)
 		frappe.clear_cache(doctype=CS_SETTINGS)
 		settings = _get_settings()
-		self.assertFalse(cint(settings.enable_customer_approval))
-		self.assertFalse(_is_workflow_active(settings, "customer"))
-		self.assertFalse(
-			frappe.db.exists("Custom Field", {"dt": "Customer", "fieldname": CF_APPROVAL_STATUS})
-		)
+		self.assertTrue(_is_workflow_active(settings, "customer"))
 
 	def test_customer_enabled_does_not_activate_supplier(self):
 		s = _get_settings_doc()
@@ -189,7 +179,6 @@ class TestWorkflowActiveGuard(FrappeTestCase):
 # Test: Approval Chain — Full Happy Path
 # ─────────────────────────────────────────────────────────────────────────────
 
-@unittest.skip(CUSTOMER_FLOW_RETIRED)
 class TestApprovalChainHappyPath(FrappeTestCase):
 
 	@classmethod
@@ -283,7 +272,6 @@ class TestApprovalChainHappyPath(FrappeTestCase):
 # Test: Permission Errors (Wrong Role / Wrong Status)
 # ─────────────────────────────────────────────────────────────────────────────
 
-@unittest.skip(CUSTOMER_FLOW_RETIRED)
 class TestApprovalPermissionErrors(FrappeTestCase):
 
 	@classmethod
@@ -338,7 +326,6 @@ class TestApprovalPermissionErrors(FrappeTestCase):
 # Test: Approval Bypass Follows Hierarchy
 # ─────────────────────────────────────────────────────────────────────────────
 
-@unittest.skip(CUSTOMER_FLOW_RETIRED)
 class TestApprovalBypassFollowsHierarchy(FrappeTestCase):
 
 	@classmethod
@@ -436,7 +423,6 @@ class TestApprovalControlPayload(FrappeTestCase):
 		self.assertFalse(control.get("enabled"))
 		_delete_customer(customer.name)
 
-	@unittest.skip(CUSTOMER_FLOW_RETIRED)
 	def test_control_enabled_when_workflow_on(self):
 		"""Control payload must have enabled=True when workflow is enabled."""
 		_enable_customer_workflow(
@@ -449,7 +435,6 @@ class TestApprovalControlPayload(FrappeTestCase):
 		self.assertTrue(control.get("enabled"))
 		_delete_customer(customer.name)
 
-	@unittest.skip(CUSTOMER_FLOW_RETIRED)
 	def test_control_reflects_current_status(self):
 		"""Control payload current_status must match the document's DB status."""
 		_enable_customer_workflow(
@@ -465,7 +450,6 @@ class TestApprovalControlPayload(FrappeTestCase):
 		self.assertEqual(control.get("current_status"), STATUS_PENDING_L1)
 		_delete_customer(customer.name)
 
-	@unittest.skip(CUSTOMER_FLOW_RETIRED)
 	def test_roles_not_configured_shows_no_rule(self):
 		"""When customer approval is enabled but roles are empty, show no_rule."""
 		s = _get_settings_doc()

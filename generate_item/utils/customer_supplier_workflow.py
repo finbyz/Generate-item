@@ -477,9 +477,7 @@ def _is_workflow_active(settings, doctype_key):
     if not settings:
         return False
     if doctype_key == "customer":
-        # Retired: Customer approval now runs through the standard Workflow
-        # "Customer Approval" (workflow_state), not cs_approval_status.
-        return False
+        return cint(settings.enable_customer_approval)
     return cint(settings.enable_supplier_approval)
 
 

@@ -41,19 +41,10 @@ class CustomerSupplierWorkflowSettings(Document):
 			_enable_workflow_for_doctype,
 		)
 
-		# Customer approval is retired here (it runs through the standard Workflow
-		# "Customer Approval"), so never create its fields; only clean them up.
 		if cint(self.enable_customer_approval):
-			self.enable_customer_approval = 0
-			frappe.msgprint(
-				_("Customer approval now runs through the Workflow {0}. "
-				  "Enable Customer Approval has been turned off.").format(
-					frappe.bold("Customer Approval")
-				),
-				indicator="orange",
-				alert=True,
-			)
-		_cleanup_workflow_for_disabled_doctype("Customer")
+			_enable_workflow_for_doctype("Customer", self, "customer")
+		else:
+			_cleanup_workflow_for_disabled_doctype("Customer")
 
 		if cint(self.enable_supplier_approval):
 			_enable_workflow_for_doctype("Supplier", self, "supplier")
