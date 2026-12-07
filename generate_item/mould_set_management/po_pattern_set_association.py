@@ -28,6 +28,7 @@ from frappe.utils import cint, cstr
 from frappe.utils.nestedset import get_descendants_of
 
 PATTERN_ITEM_GROUP = "Patterns and Die"
+CASTING_ITEM_GROUP = "Castings"  # only Purchase Order rows of this item group (and sub-groups) are shown
 MAX_ITEMS = 2000
 MAX_UNASSIGNED_SERIALS = 200  # per item; the count is always exact
 
@@ -39,7 +40,8 @@ def get_pattern_set_info(items=None, purchase_order=None):
 	:param items: list (or JSON) of {"row", "idx", "item_code", "pattern_drawing_no",
 	        "pattern_drawing_rev_no"}, taken from the Purchase Order Item rows
 	:param purchase_order: saved PO name, for document-level permission
-	:return: {"purchase_order": name, "rows": [...]}, one entry per row that has a pattern drawing no
+	:return: {"purchase_order": name, "rows": [...]}, one entry per Castings item group row that has a
+	        pattern drawing no
 	"""
 	_check_permission(purchase_order)
 	out = {"purchase_order": purchase_order, "rows": []}
@@ -49,7 +51,8 @@ def get_pattern_set_info(items=None, purchase_order=None):
 		return out
 
 	po_items = {r["item_code"] for r in rows}  # excluded: these are the casting items
-	keyed_rows = [r for r in rows if r["key"]]
+	casting_codes = _get_casting_item_codes(po_items)  # rows of any other item group are not shown
+	keyed_rows = [r for r in rows if r["key"] and r["item_code"] in casting_codes]
 	keys = {r["key"] for r in keyed_rows}
 	candidates_by_key = _get_matching_items(keys, exclude=po_items)
 
@@ -89,6 +92,16 @@ def _norm(value):
 
 def _pattern_groups():
 	return [PATTERN_ITEM_GROUP] + (get_descendants_of("Item Group", PATTERN_ITEM_GROUP) or [])
+
+
+def _get_casting_item_codes(item_codes):
+	"""The given items that belong to the Castings item group (or a sub-group of it)."""
+	if not item_codes:
+		return set()
+	groups = [CASTING_ITEM_GROUP] + (get_descendants_of("Item Group", CASTING_ITEM_GROUP) or [])
+	return set(
+		frappe.get_all("Item", filters={"name": ["in", list(item_codes)], "item_group": ["in", groups]}, pluck="name")
+	)
 
 
 def _get_matching_items(keys, exclude):

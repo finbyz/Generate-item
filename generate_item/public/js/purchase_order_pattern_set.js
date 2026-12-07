@@ -91,7 +91,7 @@
 		const $items = $(items_field.wrapper);
 		let $wrapper = $items.next(`.${WRAPPER_CLASS}`);
 		if (!$wrapper.length) {
-			$wrapper = $(`<div class="${WRAPPER_CLASS} frappe-control ${P}-root"><div class="${WRAPPER_CLASS}-body"></div></div>`);
+			$wrapper = $(`<div class="${WRAPPER_CLASS} frappe-control ${P}-root" style="display: none;"><div class="${WRAPPER_CLASS}-body"></div></div>`);
 			$items.after($wrapper);
 			$wrapper.on("toggle", "details[data-key]", function () {
 				get_state(frm).open[this.dataset.key] = this.open;
@@ -116,8 +116,16 @@
 				border-radius: var(--border-radius-md); text-align: center;">${message}</div>`;
 	}
 
-	function render_message(frm, message, extra_class) {
+	// Show or hide the whole section. With nothing to show (for example no Castings item on the
+	// Purchase Order) the section is hidden completely, with no message and no empty box.
+	function toggle_section(frm, visible) {
 		const $body = get_wrapper(frm);
+		$body && $body.closest(`.${WRAPPER_CLASS}`).toggle(visible);
+		return $body;
+	}
+
+	function render_message(frm, message, extra_class) {
+		const $body = toggle_section(frm, true);
 		$body && $body.html(box(message, extra_class));
 	}
 
@@ -236,9 +244,10 @@
 		const data = get_state(frm).data || { rows: [] };
 		const rows = data.rows || [];
 		if (!rows.length) {
-			$body.html(box(__("No item on this Purchase Order has a pattern drawing no.")));
+			toggle_section(frm, false);
 			return;
 		}
+		toggle_section(frm, true);
 
 		const po_name = frm.is_new() ? __("New Purchase Order") : frm.doc.name;
 		const po_key = "po";
@@ -332,7 +341,7 @@
 		if (!items.length) {
 			state.signature = signature;
 			state.data = { rows: [] };
-			render_message(frm, __("Add items to see the pattern association."));
+			toggle_section(frm, false);
 			return;
 		}
 		if (!force && state.signature === signature && state.data) {
@@ -340,11 +349,7 @@
 			return;
 		}
 
-		render_message(
-			frm,
-			`<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"
-				style="margin-right: var(--margin-xs);"></span>${__("Loading pattern association...")}`
-		);
+		// no "loading" box: a Purchase Order without Castings items must show nothing at all
 		frappe.call({
 			method: METHOD,
 			args: {
