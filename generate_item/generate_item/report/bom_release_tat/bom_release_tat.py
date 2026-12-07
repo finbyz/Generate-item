@@ -41,9 +41,25 @@ STATUSES = [
 ]
 
 
+DEFAULT_STATUSES = ["Pending Creation", "Draft"]
+ALL_STATUSES = "All"
+
+
+def apply_default_status(filters):
+	"""Batch Summary opens on BOM not created / Draft. Choose All to see every status.
+	A search by batch, Sales Order or BOM is never narrowed by the default."""
+	statuses = parse_multi(filters.get("current_status"))
+	if ALL_STATUSES in statuses:
+		filters["current_status"] = []
+	elif not statuses and not any(filters.get(k) for k in ("batch", "sales_order", "bom")):
+		filters["current_status"] = list(DEFAULT_STATUSES)
+
+
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	resolve_dates(filters)
+	if filters.get("view") != "Modification History":
+		apply_default_status(filters)
 
 	if filters.get("view") == "Modification History":
 		data = get_history_data(filters)
