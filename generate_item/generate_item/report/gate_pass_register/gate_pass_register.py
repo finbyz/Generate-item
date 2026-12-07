@@ -587,8 +587,9 @@ def get_data(filters):
             else:
                 gp_status = "Partial"
 
-        # Derived: Aging (days outward has been open - Returnable only)
-        if returnable == "Yes":
+        # Derived: Aging (days the return has been pending - only Open / Partial
+        # returnable items age; fully returned (Closed) items do not)
+        if returnable == "Yes" and gp_status in ("Open", "Partial"):
             aging_days = frappe.utils.date_diff(today, row.date) if row.date else 0
         else:
             aging_days = 0
@@ -758,15 +759,37 @@ def get_summary(data):
 
     unique_gps = {r.outward_no for r in data if r.get("outward_no")}
     total_gate_pass = len(unique_gps)
-    returnable_gps = {r.outward_no for r in data if r.get("outward_no") and r.get("returnable") == "Yes"}
-    open_gps = {r.outward_no for r in data if r.get("outward_no") and r.get("gp_status") == "Open"}
-    closed_gps = {r.outward_no for r in data if r.get("outward_no") and r.get("gp_status") == "Closed"}
+    # Gate-pass level status (same rule as the report UI): aggregate item rows per pass
+    passes = {}
+    for r in data:
+        no = r.get("outward_no")
+        if not no:
+            continue
+        p = passes.setdefault(no, {"returnable": r.get("returnable"), "sent": 0.0, "received": 0.0, "pending": 0.0})
+        p["sent"] += flt(r.get("sent_qty"))
+        p["received"] += flt(r.get("total_received"))
+        p["pending"] += flt(r.get("pending_qty"))
+
+    returnable_n = open_n = partial_n = closed_n = non_returnable_n = 0
+    for p in passes.values():
+        if p["returnable"] != "Yes":
+            non_returnable_n += 1
+            continue
+        returnable_n += 1
+        if p["received"] == 0:
+            open_n += 1
+        elif p["pending"] == 0:
+            closed_n += 1
+        else:
+            partial_n += 1
 
     return [
-        {"value": total_gate_pass,     "label": _("Total Gate Pass"), "datatype": "Int", "color": "blue"},
-        {"value": len(returnable_gps), "label": _("Total Returnable"),"datatype": "Int", "color": "blue"},
-        {"value": len(open_gps),       "label": _("Open"),            "datatype": "Int", "color": "orange"},
-        {"value": len(closed_gps),     "label": _("Closed"),          "datatype": "Int", "color": "green"},
+        {"value": total_gate_pass,    "label": _("Total Gate Pass"),  "datatype": "Int", "color": "blue"},
+        {"value": returnable_n,       "label": _("Total Returnable"), "datatype": "Int", "color": "blue"},
+        {"value": non_returnable_n,   "label": _("Non Returnable"),   "datatype": "Int", "color": "red"},
+        {"value": open_n,             "label": _("Open"),             "datatype": "Int", "color": "orange"},
+        {"value": partial_n,          "label": _("Partial"),          "datatype": "Int", "color": "orange"},
+        {"value": closed_n,           "label": _("Closed"),           "datatype": "Int", "color": "green"},
     ]
 
 
