@@ -211,6 +211,7 @@ frappe.query_reports["BOM Release TAT"] = {
 			fieldname: "current_status",
 			label: __("Current Status"),
 			fieldtype: "MultiSelectList",
+			default: ["Pending Creation", "Draft"],
 			get_data: () =>
 				BOM_TAT_STATUSES.map((status) => ({ value: status, label: __(status), description: "" })),
 			on_change: () => frappe.query_report.refresh(),

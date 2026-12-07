@@ -20,7 +20,15 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, get_datetime, getdate, now_datetime, nowdate
 
-from generate_item.utils.bom_tat import HISTORY, HOLD, format_duration, seconds_between
+from generate_item.utils.bom_tat import HISTORY, HOLD, seconds_between
+
+
+def format_duration(seconds):
+	"""Report display: whole days only (e.g. 185 days). Seconds stay exact underneath."""
+	if seconds is None:
+		return None
+	days = int(abs(seconds) // 86400)
+	return ("-" if seconds < 0 else "") + f"{days} day" + ("" if days == 1 else "s")
 
 RUNNING = " (running)"
 STATUSES = [
@@ -175,6 +183,13 @@ def get_batch_data(filters):
 				ORDER BY y.creation LIMIT 1
 			)
 		WHERE b.reference_doctype = 'Sales Order'
+			-- No BOM needed any more: order Completed or Closed, or line Cancelled, Delivered or Closed
+			AND NOT (bom.name IS NULL AND (
+				so.status IN ('Completed', 'Closed')
+				OR IFNULL(soi.line_status, '') IN ('Cancelled', 'Delivered', 'Closed')
+			))
+			-- line fully delivered (order qty = delivered qty)
+			AND NOT (IFNULL(soi.qty, 0) > 0 AND IFNULL(soi.delivered_qty, 0) >= soi.qty)
 			{conditions}
 		ORDER BY so.name DESC, soi.idx, b.name
 		""",
@@ -387,6 +402,7 @@ def get_batch_conditions(filters):
 		("batch", "b.name = %(batch)s"),
 		("item", "b.item = %(item)s"),
 		("branch", "so.branch = %(branch)s"),
+		("so_workflow_state", "so.workflow_state = %(so_workflow_state)s"),
 		("bom", """EXISTS (SELECT 1 FROM `tabBOM` z WHERE z.name = %(bom)s
 			AND z.custom_batch_no = b.name AND z.item = b.item)"""),
 	):
@@ -459,6 +475,7 @@ def get_history_data(filters):
 			r.modification_tat = running(secs)
 		else:
 			secs = r.modification_tat_seconds
+			r.modification_tat = format_duration(secs)
 		r.modification_hrs = to_hours(secs)
 	return rows
 
