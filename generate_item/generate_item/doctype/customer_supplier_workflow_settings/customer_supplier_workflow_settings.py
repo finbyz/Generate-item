@@ -39,12 +39,17 @@ class CustomerSupplierWorkflowSettings(Document):
 		from generate_item.utils.customer_supplier_workflow import (
 			_cleanup_workflow_for_disabled_doctype,
 			_enable_workflow_for_doctype,
+			is_customer_flow_retired,
 		)
 
-		if cint(self.enable_customer_approval):
-			_enable_workflow_for_doctype("Customer", self, "customer")
-		else:
-			_cleanup_workflow_for_disabled_doctype("Customer")
+		# While the old Customer flow is retired (default), leave Customer fields
+		# alone: nothing is created or deleted. Tick "Re-enable Old Customer
+		# Approval Flow" to get the original behaviour back.
+		if not is_customer_flow_retired(self):
+			if cint(self.enable_customer_approval):
+				_enable_workflow_for_doctype("Customer", self, "customer")
+			else:
+				_cleanup_workflow_for_disabled_doctype("Customer")
 
 		if cint(self.enable_supplier_approval):
 			_enable_workflow_for_doctype("Supplier", self, "supplier")
@@ -56,7 +61,9 @@ class CustomerSupplierWorkflowSettings(Document):
 		Warn if approval is enabled but no rules have been configured.
 		Non-blocking — just a helpful alert, not a hard error.
 		"""
-		if cint(self.enable_customer_approval) and not (
+		from generate_item.utils.customer_supplier_workflow import is_customer_flow_retired
+
+		if not is_customer_flow_retired(self) and cint(self.enable_customer_approval) and not (
 			self.customer_who_create and self.customer_l1_approver and self.customer_final_approver
 		):
 			frappe.msgprint(

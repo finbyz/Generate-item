@@ -473,10 +473,23 @@ def _get_settings():
     return frappe.get_cached_doc(CS_SETTINGS_DOCTYPE)
 
 
+def is_customer_flow_retired(settings):
+    """One-click switch (Customer Supplier Workflow Settings > Customer tab >
+    "Re-enable Old Customer Approval Flow"). Customer approval runs through the
+    standard Workflow "Customer Approval", so the legacy cs_approval_status flow
+    is retired for Customer by default (unticked, also when never saved). Tick it
+    to bring the legacy behaviour back exactly as before."""
+    if not settings:
+        return True
+    return not cint(settings.get("reenable_old_customer_approval"))
+
+
 def _is_workflow_active(settings, doctype_key):
     if not settings:
         return False
     if doctype_key == "customer":
+        if is_customer_flow_retired(settings):
+            return False
         return cint(settings.enable_customer_approval)
     return cint(settings.enable_supplier_approval)
 

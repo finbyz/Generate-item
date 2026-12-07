@@ -363,9 +363,9 @@ doc_events = {
     "Customer": {
         "validate": [
             "generate_item.utils.customer.validate",
-            "generate_item.utils.customer_supplier_workflow.validate_customer",
+            # "generate_item.utils.customer_supplier_workflow.validate_customer",
         ],
-        "onload": "generate_item.utils.customer_supplier_workflow.set_cs_onload",
+        # "onload": "generate_item.utils.customer_supplier_workflow.set_cs_onload",
     },
     "Supplier": {
         "validate": [

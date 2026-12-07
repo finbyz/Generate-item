@@ -9,6 +9,7 @@
   "approval_bypass_role",
   "customer_tab",
   "customer_section",
+  "reenable_old_customer_approval",
   "enable_customer_approval",
   "customer_roles_section",
   "customer_who_create",
@@ -50,6 +51,14 @@
    "fieldname": "customer_section",
    "fieldtype": "Section Break",
    "label": "Customer Approval Settings"
+  },
+  {
+   "default": "0",
+   "description": "Customer approval runs through the standard Workflow \"Customer Approval\". While this is unticked, the old Customer approval flow below is ignored and cannot conflict with it. Tick to bring the old flow back.",
+   "fieldname": "reenable_old_customer_approval",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Re-enable Old Customer Approval Flow"
   },
   {
    "default": "0",
@@ -129,7 +138,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-08-26 12:40:00.000000",
+ "modified": "2026-12-07 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Generate Item",
  "name": "Customer Supplier Workflow Settings",
