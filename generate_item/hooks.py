@@ -553,7 +553,13 @@ fixtures = [
     {
         "dt": "Custom Field",
         "filters": [
-            ["module", "in", ["Generate Item", "Mould Set Management"]]
+            ["module", "in", ["Generate Item", "Mould Set Management"]],
+            # Created and removed at runtime by Customer Supplier Workflow Settings,
+            # must not be shipped as fixtures (would show "Draft" when workflow is off).
+            ["name", "not in", [
+                "Customer-cs_approval_status",
+                "Customer-branch",
+            ]],
         ]
     },
     {
