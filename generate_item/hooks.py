@@ -191,6 +191,7 @@ after_migrate = [
 # 	"ToDo": "custom_app.overrides.CustomToDo"
 # }
 override_doctype_class = {
+    "Item": "generate_item.overrides.custom_item.CustomItem",
     "BOM": "generate_item.overrides.custombom.CustomBOM",
     "BOM Creator": "generate_item.overrides.custom_bom_creator.BOMCreator",
     "Production Plan": "generate_item.overrides.production_plan.ProductionPlan",
