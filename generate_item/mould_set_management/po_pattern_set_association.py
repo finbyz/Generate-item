@@ -44,6 +44,12 @@ def get_pattern_set_info(items=None, purchase_order=None):
 	        pattern drawing no
 	"""
 	_check_permission(purchase_order)
+	out = _get_info(items, purchase_order, MAX_UNASSIGNED_SERIALS)
+	out["groups"] = _report_groups(out["rows"])  # flat, grouped rows for the dialog (same as Excel)
+	return out
+
+
+def _get_info(items, purchase_order, unassigned_limit):
 	out = {"purchase_order": purchase_order, "rows": []}
 
 	rows = _parse_items(items)
@@ -65,7 +71,9 @@ def get_pattern_set_info(items=None, purchase_order=None):
 		matched = []
 		for item in candidates_by_key.get(r["key"], []):
 			if item.name not in item_info_cache:
-				item_info_cache[item.name] = _build_item(item, serials_by_item.get(item.name, []), sets_by_name)
+				item_info_cache[item.name] = _build_item(
+					item, serials_by_item.get(item.name, []), sets_by_name, unassigned_limit
+				)
 			matched.append(item_info_cache[item.name])
 
 		out["rows"].append(
@@ -80,6 +88,230 @@ def get_pattern_set_info(items=None, purchase_order=None):
 			}
 		)
 	return out
+
+
+# ---------------------------------------------------------------- report rows (screen + excel)
+
+# Same six columns, same order, on screen and in Excel.
+REPORT_COLUMNS = [
+	# (label, excel width)
+	("Sr. No.", 8),
+	("Pattern Item", 26),
+	("Pattern Set", 30),
+	("Status", 14),
+	("Serial No.", 26),
+	("Warehouse", 34),
+]
+STATUS_NOT_MATCHED = "Not Matched"
+STATUS_NOT_IN_SET = "Not in a Set"
+
+
+def _heading(r):
+	"""Casting heading text: item code, drawing no and revision (whichever are set)."""
+	parts = [r["item_code"]]
+	if r["pattern_drawing_no"]:
+		parts.append(f"Drg {r['pattern_drawing_no']}")
+	if r["pattern_drawing_rev_no"]:
+		parts.append(f"Rev {r['pattern_drawing_rev_no']}")
+	return " – ".join(parts)
+
+
+def _report_groups(rows):
+	"""One group per casting row: a heading and its detail lines, numbered 1..n within the group.
+	Used by the Pattern Association dialog AND the Excel file, so both show the same rows.
+
+	line kind: complete | incomplete | noset (serial / item not in a Pattern Set) | nomatch
+	"""
+	groups = []
+	for r in rows:
+		lines = []
+		if not r["items"]:
+			lines.append({"kind": "nomatch", "status": STATUS_NOT_MATCHED})
+		for item in r["items"]:
+			base = {"pattern_item": item["item_code"], "pattern_item_name": item["item_name"]}
+			n = 0
+			for ps in item["sets"]:
+				kind = "complete" if ps["completeness_status"] == "Complete" else "incomplete"
+				for s in ps["serials"]:
+					lines.append(
+						dict(
+							base,
+							kind=kind,
+							pattern_set=ps["pattern_set"],
+							status=ps["completeness_status"] or ps["status"],
+							serial_no=s["serial_no"],
+							warehouse=s["warehouse"],
+						)
+					)
+					n += 1
+			for s in item["unassigned_serials"]:
+				lines.append(dict(base, kind="noset", status=STATUS_NOT_IN_SET, serial_no=s["serial_no"], warehouse=s["warehouse"]))
+				n += 1
+			if not n:
+				lines.append(dict(base, kind="noset", status=STATUS_NOT_IN_SET))
+			hidden = item["serials_without_set"] - len(item["unassigned_serials"])
+			if hidden > 0:  # screen only: unassigned serials are capped there, never in Excel
+				lines.append(dict(base, kind="more", hidden=hidden))
+
+		sr = 0
+		for ln in lines:
+			if ln["kind"] != "more":
+				sr += 1
+				ln["sr"] = sr
+		groups.append(
+			{
+				"row": r["row"],
+				"idx": r["idx"],
+				"item_code": r["item_code"],
+				"item_name": r["item_name"],
+				"pattern_drawing_no": r["pattern_drawing_no"],
+				"pattern_drawing_rev_no": r["pattern_drawing_rev_no"],
+				"heading": _heading(r),
+				"lines": lines,
+			}
+		)
+	return groups
+
+
+# ---------------------------------------------------------------- excel export
+
+
+@frappe.whitelist()
+def download_pattern_association_excel(items=None, purchase_order=None):
+	"""Pattern association of the Purchase Order as an .xlsx file, laid out like the dialog:
+	per casting a merged and centred heading row across the six columns, then its detail rows.
+	A Summary sheet carries the same counts as the dialog's summary cards. Every serial no is
+	listed (no display cap)."""
+	_check_permission(purchase_order)
+	data = _get_info(items, purchase_order, None)
+	groups = _report_groups(data["rows"])
+
+	from io import BytesIO
+
+	from openpyxl import Workbook
+	from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+	from openpyxl.utils import get_column_letter
+
+	thin = Side(style="thin", color="000000")
+	border = Border(left=thin, right=thin, top=thin, bottom=thin)
+	status_font = {
+		"complete": Font(bold=True, color="2F9E44"),  # green
+		"incomplete": Font(bold=True, color="E8590C"),  # orange
+	}
+	n_cols = len(REPORT_COLUMNS)
+	header_fill = PatternFill("solid", fgColor="D9D9D9")  # column header row (same as the dialog)
+	heading_fill = PatternFill("solid", fgColor="F2F2F2")  # casting heading rows (same as the dialog)
+
+	wb = Workbook()
+
+	# ---- Summary sheet (same counts as the dialog's summary cards)
+	ws = wb.active
+	ws.title = "Summary"
+	po_label = purchase_order or _("New Purchase Order")
+	ws["A1"] = _("Pattern Association: {0}").format(po_label)
+	ws["A1"].font = Font(bold=True, size=14)
+
+	info = []
+	if purchase_order and frappe.db.exists("Purchase Order", purchase_order):
+		po = frappe.db.get_value(
+			"Purchase Order", purchase_order, ["supplier", "supplier_name", "transaction_date"], as_dict=True
+		)
+		info += [
+			(_("Supplier"), po.supplier_name or po.supplier),
+			(_("PO Date"), frappe.utils.formatdate(po.transaction_date)),
+		]
+	info.append((_("Generated On"), frappe.utils.format_datetime(frappe.utils.now_datetime())))
+	info.append((_("Generated By"), frappe.utils.get_fullname(frappe.session.user)))
+
+	totals = _excel_totals(data["rows"])
+	info += [
+		("", ""),
+		(_("Castings"), totals["castings"]),
+		(_("Castings Matched"), totals["matched"]),
+		(_("Not Matched"), totals["castings"] - totals["matched"]),
+		(_("Complete Sets"), totals["complete"]),
+		(_("Incomplete Sets"), totals["incomplete"]),
+		(_("Not in a Set (serial nos)"), totals["without_set"]),
+	]
+	for i, (label, value) in enumerate(info, start=3):
+		ws.cell(row=i, column=1, value=label).font = Font(bold=True)
+		c = ws.cell(row=i, column=2, value=value)
+		c.alignment = Alignment(horizontal="left")
+	ws.column_dimensions["A"].width = 30
+	ws.column_dimensions["B"].width = 40
+
+	# ---- Pattern Association sheet
+	ws = wb.create_sheet("Pattern Association")
+	for col, (label, width) in enumerate(REPORT_COLUMNS, start=1):
+		c = ws.cell(row=1, column=col, value=_(label))
+		c.font, c.border, c.fill = Font(bold=True), border, header_fill
+		c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+		ws.column_dimensions[get_column_letter(col)].width = width
+	ws.row_dimensions[1].height = 22
+	ws.freeze_panes = "A2"
+
+	r = 2
+	for g in groups:
+		# casting heading: real merged cell across all six columns, centred both ways
+		ws.cell(row=r, column=1, value=g["heading"]).font = Font(bold=True)
+		for col in range(1, n_cols + 1):
+			ws.cell(row=r, column=col).border = border
+			ws.cell(row=r, column=col).fill = heading_fill
+		ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=n_cols)
+		ws.cell(row=r, column=1).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+		ws.row_dimensions[r].height = 22
+		r += 1
+
+		for ln in g["lines"]:
+			if ln["kind"] == "more":
+				continue  # cannot happen here (no cap), kept for safety
+			values = [
+				ln.get("sr"),
+				ln.get("pattern_item") or "",
+				ln.get("pattern_set") or "",
+				ln.get("status") or "",
+				ln.get("serial_no") or "",
+				ln.get("warehouse") or "",
+			]
+			for col, value in enumerate(values, start=1):
+				c = ws.cell(row=r, column=col, value=value)
+				c.border = border
+				c.alignment = Alignment(
+					horizontal="center" if col in (1, 4) else "left", vertical="center", wrap_text=True
+				)
+			if ln["kind"] in status_font:
+				ws.cell(row=r, column=4).font = status_font[ln["kind"]]
+			r += 1
+
+	ws.print_title_rows = "1:1"
+	ws.page_setup.orientation = "landscape"
+	ws.page_setup.fitToWidth = 1
+	ws.page_setup.fitToHeight = 0
+	ws.sheet_properties.pageSetUpPr.fitToPage = True
+	wb.active = 1  # open on the Pattern Association sheet
+
+	buf = BytesIO()
+	wb.save(buf)
+	safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in po_label)
+	frappe.response["filename"] = f"Pattern-Association-{safe}.xlsx"
+	frappe.response["filecontent"] = buf.getvalue()
+	frappe.response["type"] = "binary"
+
+
+def _excel_totals(rows):
+	t = {"castings": len(rows), "matched": 0, "items": 0, "complete": 0, "incomplete": 0, "without_set": 0}
+	for r in rows:
+		if r["items"]:
+			t["matched"] += 1
+		for item in r["items"]:
+			t["items"] += 1
+			t["without_set"] += item["serials_without_set"]
+			for ps in item["sets"]:
+				if ps["completeness_status"] == "Complete":
+					t["complete"] += 1
+				else:
+					t["incomplete"] += 1
+	return t
 
 
 # ---------------------------------------------------------------------- queries
@@ -204,8 +436,9 @@ def _get_pattern_sets(names):
 	return out
 
 
-def _build_item(item, serials, sets_by_name):
-	"""One different item with its pattern sets, each listing the serial nos of that item."""
+def _build_item(item, serials, sets_by_name, unassigned_limit=MAX_UNASSIGNED_SERIALS):
+	"""One different item with its pattern sets, each listing the serial nos of that item.
+	unassigned_limit=None lists every serial no that is not in a Pattern Set (Excel export)."""
 	sets = {}
 	without_set = 0
 	unassigned = []
@@ -213,7 +446,7 @@ def _build_item(item, serials, sets_by_name):
 		ps = sets_by_name.get(s.pattern_set)
 		if not ps:
 			without_set += 1
-			if len(unassigned) < MAX_UNASSIGNED_SERIALS:
+			if unassigned_limit is None or len(unassigned) < unassigned_limit:
 				unassigned.append({"serial_no": s.serial_no, "warehouse": s.warehouse or s.component_warehouse})
 			continue
 		entry = sets.setdefault(
