@@ -204,6 +204,7 @@ def get_mould_set_components(
 				"source_warehouse": source_wh,
 				"target_warehouse": to_warehouse,
 				"available_qty_at_source": avail_qty,
+				"serial_no": c.serial_no or "",
 				"drawing_no": c.drawing_no,
 				"drawing_rev_no": c.drawing_rev_no,
 				"pattern_drawing_no": c.pattern_drawing_no,
