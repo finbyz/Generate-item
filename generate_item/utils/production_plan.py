@@ -343,6 +343,303 @@ def _get_default_transfer_warehouses(pp):
     return [{"warehouse": store_wh}] if store_wh else []
 # working method 
 
+# ---------------------------------------------------------------------------
+# Phase 2: keep Draft Material Requests in step with the updated plan
+# ---------------------------------------------------------------------------
+
+_MR_LINE_REF_TABLES = (
+    "Purchase Order Item",
+    "Supplier Quotation Item",
+    "Request for Quotation Item",
+    "Stock Entry Detail",
+)
+
+
+def _uom_ratio(line_uom, line_cf, plan_uom, plan_cf):
+    """Multiply a Material Request line qty by this to get qty in plan-row UOM."""
+    if (line_uom or "") == (plan_uom or ""):
+        return 1.0
+    return (flt(line_cf) or 1.0) / (flt(plan_cf) or 1.0)
+
+
+def _round_for_uom(qty, uom, up=True):
+    """Whole-number UOMs get a whole qty (rounded up so the need stays covered)."""
+    import math
+
+    if uom and frappe.get_cached_value("UOM", uom, "must_be_whole_number"):
+        return float(math.ceil(flt(qty, 6) - 1e-9)) if up else float(math.floor(flt(qty, 6) + 1e-9))
+    return flt(qty, 6)
+
+
+def _mr_workflow_blocks_edit(doc):
+    """True if Material Request has an active Workflow and doc is past its initial state."""
+    wf = frappe.db.get_value(
+        "Workflow",
+        {"document_type": "Material Request", "is_active": 1},
+        ["name", "workflow_state_field"],
+        as_dict=True,
+    )
+    if not wf:
+        return False
+    state = doc.get(wf.workflow_state_field)
+    initial = frappe.db.get_value(
+        "Workflow Document State", {"parent": wf.name}, "state", order_by="idx asc"
+    )
+    return bool(state) and state != initial
+
+
+def _mr_line_is_referenced(line_name):
+    for dt in _MR_LINE_REF_TABLES:
+        if frappe.db.exists(dt, {"material_request_item": line_name, "docstatus": ["<", 2]}):
+            return dt
+    return None
+
+
+def _sync_draft_material_requests(pp):
+    """
+    Bring Draft Material Request lines of this plan in line with pp.mr_items.
+    Never deletes or cancels an MR, never touches a submitted MR or a line
+    without a `production_plan` link. Returns a list of warning strings.
+    Matching key: (item_code, warehouse, sales_order, material_request_type);
+    `material_request_plan_item` is not trusted.
+    """
+    warnings = []
+    lock_key = f"pp_mr_create_lock::{pp.name}"
+    if frappe.cache().get_value(lock_key):
+        return [_("Material Request creation is in progress for this Production Plan, Draft Material Requests were not updated.")]
+    frappe.cache().set_value(lock_key, 1, expires_in_sec=60)
+    try:
+        _sync_draft_material_requests_locked(pp, warnings)
+    except Exception:
+        frappe.log_error(
+            title=f"Draft MR sync failed for {pp.name}", message=frappe.get_traceback()
+        )
+        warnings.append(_("Draft Material Requests could not be updated, see Error Log."))
+    finally:
+        frappe.cache().delete_value(lock_key)
+    return warnings
+
+
+def _sync_draft_material_requests_locked(pp, warnings):
+    def k4(item_code, warehouse, sales_order, mr_type):
+        return (_mr_item_key(item_code, warehouse, sales_order), mr_type or "")
+
+    # ---- required qty per key (plan-row UOM) ----
+    required = defaultdict(float)
+    plan_row = {}
+    for d in pp.mr_items or []:
+        key = k4(d.item_code, d.warehouse, d.sales_order, _plan_row_mr_type(d))
+        required[key] += flt(d.quantity)
+        plan_row.setdefault(key, d)
+
+    # ---- existing MR lines of this plan (never lines without production_plan) ----
+    lines = frappe.db.sql(
+        """
+        select mri.name, mri.parent, mri.idx, mri.docstatus, mri.item_code, mri.warehouse,
+            mri.sales_order, mri.qty, mri.uom, mri.conversion_factor,
+            mr.material_request_type, mr.customer, mr.creation as mr_creation
+        from `tabMaterial Request Item` mri
+        inner join `tabMaterial Request` mr on mr.name = mri.parent
+        where mri.production_plan = %s and mri.docstatus < 2
+        order by mr.creation desc, mri.idx desc
+        """,
+        (pp.name,),
+        as_dict=True,
+    )
+    if not lines and not required:
+        return
+
+    submitted = defaultdict(float)
+    drafts = defaultdict(list)
+    for ln in lines:
+        key = k4(ln.item_code, ln.warehouse, ln.sales_order, ln.material_request_type)
+        row = plan_row.get(key)
+        ratio = _uom_ratio(ln.uom, ln.conversion_factor,
+                           row.uom if row else ln.uom, row.conversion_factor if row else ln.conversion_factor)
+        ln.ratio = ratio
+        ln.plan_qty = flt(ln.qty) * ratio
+        if ln.docstatus == 1:
+            submitted[key] += ln.plan_qty
+        else:
+            drafts[key].append(ln)
+
+    # ---- submitted MRs: same type first, then leftover of other types (warn) ----
+    excess = {}
+    for key in set(required) | set(submitted):
+        ex = flt(submitted.get(key, 0) - required.get(key, 0), 6)
+        if ex > 0:
+            excess[key] = ex
+    applied = defaultdict(float)
+    for key in sorted(required, key=str):
+        deficit = flt(required[key] - submitted.get(key, 0), 6)
+        if deficit <= 0:
+            continue
+        for okey in list(excess):
+            if okey[0] != key[0] or okey[1] == key[1] or excess[okey] <= 0:
+                continue
+            take = min(deficit, excess[okey])
+            excess[okey] -= take
+            deficit -= take
+            applied[key] += take
+            warnings.append(
+                _("{0}: {1} of {2} already requested on a submitted {3} Material Request is counted against the {4} requirement.").format(
+                    key[0][0], flt(take, 3), key[0][0], okey[1] or "-", key[1] or "-")
+            )
+            if deficit <= 0:
+                break
+    for okey, ex in excess.items():
+        if ex > 0:
+            warnings.append(
+                _("{0} ({1}): submitted Material Requests exceed the plan by {2}. Reported only, nothing changed.").format(
+                    okey[0][0], okey[1] or "-", flt(ex, 3))
+            )
+
+    # ---- per key: what the drafts should add up to ----
+    changes = defaultdict(list)  # MR name -> list of ops
+    for key in set(required) | set(drafts):
+        target = max(flt(required.get(key, 0) - submitted.get(key, 0) - applied.get(key, 0), 6), 0)
+        dl = drafts.get(key, [])
+        current = flt(sum(l.plan_qty for l in dl), 6)
+        if flt(current - target, 6) > 0:
+            over = current - target
+            for ln in dl:  # newest MR first
+                if over <= 0:
+                    break
+                cut = min(ln.plan_qty, over)
+                over -= cut
+                new_plan = ln.plan_qty - cut
+                if flt(new_plan, 6) <= 0:
+                    changes[ln.parent].append({"op": "remove", "line": ln})
+                else:
+                    new_qty = _round_for_uom(new_plan / ln.ratio, ln.uom, up=True)
+                    changes[ln.parent].append({"op": "set", "line": ln, "qty": new_qty})
+        elif flt(target - current, 6) > 0:
+            need = target - current
+            if dl:
+                ln = dl[0]
+                new_qty = _round_for_uom((ln.plan_qty + need) / ln.ratio, ln.uom, up=True)
+                changes[ln.parent].append({"op": "set", "line": ln, "qty": new_qty})
+            else:
+                row = plan_row.get(key)
+                mr_name = _find_matching_draft_mr(pp, key, row) if row else None
+                if mr_name:
+                    changes[mr_name].append({"op": "add", "row": row, "qty": _round_for_uom(need, row.uom, up=True)})
+                # else: left pending so the Create > Material Request button shows
+
+    # ---- apply per MR, each inside a savepoint ----
+    # Save Drafts that only lose qty first, then the ones that gain qty.
+    def _gains(ops):
+        return any(o["op"] == "add" or (o["op"] == "set" and flt(o["qty"]) > flt(o["line"].qty)) for o in ops)
+
+    ordered = sorted(changes.items(), key=lambda kv: _gains(kv[1]))
+    for i, (mr_name, ops) in enumerate(ordered):
+        _apply_draft_mr_changes(pp, mr_name, ops, warnings, f"pp_mr_sync_{i}")
+
+
+def _find_matching_draft_mr(pp, key, row):
+    (item_code, warehouse, sales_order), mr_type = key[0], key[1]
+    customer = frappe.get_cached_value("Item", row.item_code, "customer") or ""
+    rows = frappe.db.sql(
+        """
+        select distinct mr.name, mr.creation
+        from `tabMaterial Request Item` mri
+        inner join `tabMaterial Request` mr on mr.name = mri.parent
+        where mri.production_plan = %s and mr.docstatus = 0
+            and mr.material_request_type = %s and ifnull(mr.customer, '') = %s
+            and ifnull(mri.sales_order, '') = %s
+        order by mr.creation desc
+        """,
+        (pp.name, mr_type, customer, sales_order or ""),
+    )
+    return rows[0][0] if rows else None
+
+
+def _apply_draft_mr_changes(pp, mr_name, ops, warnings, savepoint):
+    try:
+        doc = frappe.get_doc("Material Request", mr_name)
+        if doc.docstatus != 0:
+            warnings.append(_("{0} is not a Draft, skipped.").format(mr_name))
+            return
+        if _mr_workflow_blocks_edit(doc):
+            warnings.append(_("{0} is not in the initial workflow state, skipped.").format(mr_name))
+            return
+
+        removed = [o for o in ops if o["op"] == "remove"]
+        for o in removed:
+            ref = _mr_line_is_referenced(o["line"].name)
+            if ref:
+                warnings.append(_("{0}: line {1} is used in {2}, so {0} was not changed.").format(
+                    mr_name, o["line"].item_code, ref))
+                return
+        if removed and len(removed) >= len(doc.items):
+            doc.add_comment("Comment", _("Production Plan {0} update: every line of this Draft would be removed. Not changed, please review and delete it manually if it is no longer needed.").format(pp.name))
+            warnings.append(_("{0}: all lines are no longer needed by the plan. The Draft was kept, please review it.").format(mr_name))
+            return
+
+        notes = []
+        for o in ops:
+            if o["op"] == "set":
+                child = next((c for c in doc.items if c.name == o["line"].name), None)
+                if not child:
+                    continue
+                old = flt(child.qty)
+                child.qty = o["qty"]
+                child.stock_qty = flt(o["qty"]) * (flt(child.conversion_factor) or 1)
+                notes.append(f"{child.item_code}: {flt(old, 3)} -> {flt(o['qty'], 3)}")
+            elif o["op"] == "remove":
+                child = next((c for c in doc.items if c.name == o["line"].name), None)
+                if child:
+                    notes.append(f"{child.item_code}: {flt(child.qty, 3)} -> removed")
+                    doc.remove(child)
+            elif o["op"] == "add":
+                doc.append("items", _new_mr_line(pp, o["row"], doc.material_request_type, o["qty"]))
+                notes.append(f"{o['row'].item_code}: added {flt(o['qty'], 3)}")
+        if not notes:
+            return
+
+        frappe.db.savepoint(savepoint)
+        try:
+            doc.flags.ignore_permissions = True
+            doc.flags.pp_draft_mr_sync = True
+            if any(o["op"] == "add" for o in ops):
+                doc.run_method("set_missing_values")
+            doc.save()
+            doc.add_comment(
+                "Comment",
+                _("Updated by Production Plan {0} (Get Update): {1}").format(pp.name, "; ".join(notes)),
+            )
+        except Exception:
+            frappe.db.rollback(save_point=savepoint)
+            frappe.log_error(title=f"Draft MR sync failed for {mr_name}", message=frappe.get_traceback())
+            warnings.append(_("{0} could not be updated, see Error Log.").format(mr_name))
+    except Exception:
+        frappe.log_error(title=f"Draft MR sync failed for {mr_name}", message=frappe.get_traceback())
+        warnings.append(_("{0} could not be updated, see Error Log.").format(mr_name))
+
+
+def _new_mr_line(pp, item, material_request_type, qty):
+    from frappe.utils import add_days, getdate, nowdate
+
+    item_doc = frappe.get_cached_doc("Item", item.item_code)
+    return {
+        "item_code": item.item_code,
+        "from_warehouse": item.from_warehouse if material_request_type == "Material Transfer" else None,
+        "qty": qty,
+        "schedule_date": getdate(item.schedule_date or add_days(nowdate(), cint(item_doc.lead_time_days))),
+        "warehouse": item.warehouse,
+        "sales_order": item.sales_order,
+        "production_plan": pp.name,
+        "material_request_plan_item": item.name,
+        "custom_drawing_no": item.custom_drawing_no,
+        "custom_drawing_rev_no": item.custom_drawing_rev_no,
+        "custom_pattern_drawing_no": item.custom_pattern_drawing_no,
+        "custom_pattern_drawing_rev_no": item.custom_pattern_drawing_rev_no,
+        "custom_purchase_specification_no": item.custom_purchase_specification_no,
+        "custom_purchase_specification_rev_no": item.custom_purchase_specification_rev_no,
+        "project": frappe.db.get_value("Sales Order", item.sales_order, "project") if item.sales_order else None,
+    }
+
+
 @frappe.whitelist()
 def get_update_for_submitted_pp(docname):
     status = frappe.db.get_value("Production Plan", docname, "status")
@@ -350,6 +647,8 @@ def get_update_for_submitted_pp(docname):
         frappe.throw(_("Cannot update a Completed Production Plan."))
 
     pp = frappe.get_doc("Production Plan", docname)
+    pp.check_permission("write")
+    warnings = []
     validate_work_orders_before_update(pp.name)
     was_submitted = pp.docstatus == 1
 
@@ -466,6 +765,10 @@ def get_update_for_submitted_pp(docname):
             title=f"MRI ref update failed for {pp.name}",
             message=frappe.get_traceback(),
         )
+        warnings.append(_("Material Request links could not be refreshed, see Error Log."))
+
+    # --- Step 12b: update Draft Material Requests (qty, new / removed items) ---
+    warnings.extend(_sync_draft_material_requests(pp))
 
     # --- Step 13: Propagate drawing updates to Material Requests and flag POs ---
     try:
@@ -475,6 +778,7 @@ def get_update_for_submitted_pp(docname):
             title=f"Drawing propagation to MR and PO failed for {pp.name}",
             message=frappe.get_traceback(),
         )
+        warnings.append(_("Drawing updates could not be passed to Material Requests / Purchase Orders, see Error Log."))
 
     # frappe.db.commit()
     return {
@@ -482,6 +786,7 @@ def get_update_for_submitted_pp(docname):
         "planned_qty_updated": changed,
         "original_data_captured_now": captured,
         "mr_items_relinked": relinked,
+        "warnings": warnings,
     }
 
 
@@ -824,73 +1129,140 @@ def _mr_item_key(item_code, warehouse,sales_order):
     return (_normalize(item_code), _normalize(warehouse),_normalize(sales_order))
 
 
-def _get_already_requested_qty_map(pp):
-    """
-    Returns a dict keyed by (item_code, warehouse) -> total qty already
-    requested via non-cancelled Material Request Items linked to this
-    Production Plan (plus legacy fallback rows matched the same way, for
-    MR Items created before `production_plan` was stamped on them).
-    """
-    qty_map = defaultdict(float)
-
-    rows = frappe.get_all(
-        "Material Request Item",
-        filters={
-            "production_plan": pp.name,
-            "docstatus": ["!=", 2],  # cancelled MRs don't count as "requested"
-        },
-        fields=["item_code", "warehouse", "sales_order","qty"],
-    )
-    for r in rows:
-        key = _mr_item_key(r.item_code, r.warehouse,r.sales_order)
-        qty_map[key] += flt(r.qty)
-
-    # Fallback for legacy data where production_plan wasn't stamped on the
-    # MR Item (e.g. rows created before this field/flow existed).
-    sales_orders = {d.get("sales_order") for d in (pp.mr_items or []) if d.get("sales_order")}
-    if sales_orders:
-        legacy_rows = frappe.get_all(
-            "Material Request Item",
-            filters={
-                "sales_order": ["in", list(sales_orders)],
-                "production_plan": ["in", ["", None]],
-                "docstatus": ["!=", 2],
-            },
-            fields=["item_code", "warehouse", "sales_order","qty"],
+def _pp_has_draft_mr(pp_name):
+    return bool(
+        frappe.db.exists(
+            "Material Request Item", {"production_plan": pp_name, "docstatus": 0}
         )
-        for r in legacy_rows:
-            key = _mr_item_key(r.item_code, r.warehouse,r.sales_order)
-            qty_map[key] += flt(r.qty)
+    )
 
-    return qty_map
+
+def _is_pp_in_scope(pp):
+    """
+    True only for submitted plans that were updated (original_data /
+    production_plan_updated) or that have a linked Draft MR line. Any other
+    plan keeps the standard ERPNext Material Request behaviour.
+    """
+    if cint(pp.docstatus) != 1:
+        return False
+    if cint(pp.get("original_data")) or cint(pp.get("production_plan_updated")):
+        return True
+    return _pp_has_draft_mr(pp.name)
+
+
+def _plan_row_mr_type(d):
+    """Same type rule as make_material_request: row type, else item default."""
+    mr_type = d.get("material_request_type")
+    if not mr_type and d.get("item_code"):
+        mr_type = frappe.get_cached_value(
+            "Item", d.item_code, "default_material_request_type"
+        )
+    return mr_type or ""
+
+
+def _get_requested_qty_pools(pp, in_scope):
+    """
+    Returns (submitted_pools, draft_pools), each a dict
+    ((item_code, warehouse, sales_order), material_request_type) -> qty on
+    non-cancelled Material Request Items linked to this plan, plus legacy
+    lines (no production_plan, matched by sales order) when the plan is in
+    scope.
+    """
+    pools = defaultdict(float)
+    draft_pools = defaultdict(float)
+
+    rows = frappe.db.sql(
+        """
+        select mri.item_code, mri.warehouse, mri.sales_order, mri.qty, mri.docstatus,
+            mr.material_request_type
+        from `tabMaterial Request Item` mri
+        inner join `tabMaterial Request` mr on mr.name = mri.parent
+        where mri.production_plan = %s and mri.docstatus != 2
+        """,
+        (pp.name,),
+        as_dict=True,
+    )
+
+    # Fallback for legacy data where production_plan wasn't stamped on the MR Item.
+    sales_orders = {d.get("sales_order") for d in (pp.mr_items or []) if d.get("sales_order")}
+    if in_scope and sales_orders:
+        rows += frappe.db.sql(
+            """
+            select mri.item_code, mri.warehouse, mri.sales_order, mri.qty, mri.docstatus,
+                mr.material_request_type
+            from `tabMaterial Request Item` mri
+            inner join `tabMaterial Request` mr on mr.name = mri.parent
+            where mri.sales_order in %s
+                and (mri.production_plan is null or mri.production_plan = '')
+                and mri.docstatus != 2
+            """,
+            (tuple(sales_orders),),
+            as_dict=True,
+        )
+
+    for r in rows:
+        key = _mr_item_key(r.item_code, r.warehouse, r.sales_order)
+        target = draft_pools if r.docstatus == 0 else pools
+        target[(key, r.material_request_type or "")] += flt(r.qty)
+    return pools, draft_pools
 
 
 def _get_pending_mr_rows(pp):
     """
     Return mr_items rows still pending, with `quantity` overridden to the
-    *remaining* qty only (required_qty - already_requested_qty).
+    *remaining* qty only.
+
+    Qty is matched in two passes per (item, warehouse, sales order): first
+    against requested qty of the same Material Request type, then leftover
+    qty of other types against rows still pending, so a type change does not
+    create a duplicate.
 
     NOTE: pp.mr_items is Material Request Plan Item, whose qty field is
-    named `quantity` (not `qty` — that's the field name on the separate
-    Material Request Item doctype used on the target MR).
+    named `quantity` (not `qty`).
     """
     if not pp.mr_items:
         return []
 
-    requested_qty_map = _get_already_requested_qty_map(pp)
+    pools, draft_pools = _get_requested_qty_pools(pp, _is_pp_in_scope(pp))
+    precision = 6  # tolerance for float rounding noise
+    rows = list(pp.mr_items)
+    keys = [_mr_item_key(d.item_code, d.warehouse, d.sales_order) for d in rows]
+    remaining = [flt(d.quantity) for d in rows]
+    consumed = [0.0] * len(rows)
+
+    # Pass 1: same type, submitted first, then Draft (Draft qty counts only
+    # against the same type, Get Update keeps Drafts in step with the plan)
+    for i, d in enumerate(rows):
+        pool_key = (keys[i], _plan_row_mr_type(d))
+        for src in (pools, draft_pools):
+            take = min(remaining[i], src.get(pool_key, 0))
+            if take > 0:
+                src[pool_key] -= take
+                remaining[i] -= take
+                consumed[i] += take
+
+    # Pass 2: leftover of other types (submitted Material Requests only)
+    for i, d in enumerate(rows):
+        if flt(remaining[i], precision) <= 0:
+            continue
+        for pool_key in list(pools):
+            if pool_key[0] != keys[i] or pools[pool_key] <= 0:
+                continue
+            take = min(remaining[i], pools[pool_key])
+            pools[pool_key] -= take
+            remaining[i] -= take
+            consumed[i] += take
+            if flt(remaining[i], precision) <= 0:
+                break
+
     pending_rows = []
-    precision = 6  # tolerance for float rounding noise (e.g. 4.999999999 vs 5)
-
-    for d in pp.mr_items:
-        key = _mr_item_key(d.item_code, d.warehouse,d.sales_order)
-        already_requested = requested_qty_map.get(key, 0)
-        pending_qty = flt(flt(d.quantity) - flt(already_requested), precision)
-
+    for i, d in enumerate(rows):
+        pending_qty = flt(remaining[i], precision)
         if pending_qty > 0:
             pending_row = frappe._dict(d.as_dict())
             pending_row.quantity = pending_qty
             pending_row.total_required_qty = d.quantity
-            pending_row.already_requested_qty = already_requested
+            pending_row.already_requested_qty = consumed[i]
             pending_rows.append(pending_row)
 
     return pending_rows
@@ -899,8 +1271,8 @@ def _get_pending_mr_rows(pp):
 def get_pending_mr_items(docname):
     """
     Used by the client script on refresh to decide whether to show the
-    'Create Material Request' button, and to show accurate pending qty
-    (not just item codes) in the confirmation dialog.
+    Create > Material Request button, and to show accurate pending qty.
+    `in_scope` tells the client whether the new flow applies to this plan.
     """
     pp = frappe.get_doc("Production Plan", docname)
     pending_rows = _get_pending_mr_rows(pp)
@@ -910,6 +1282,7 @@ def get_pending_mr_items(docname):
         "pending_items": [
             f"{d.item_code} ({d.quantity})" for d in pending_rows
         ],
+        "in_scope": 1 if _is_pp_in_scope(pp) else 0,
     }
 
 @frappe.whitelist()
@@ -940,6 +1313,11 @@ def create_material_request_for_pending_items(docname, submit_material_request=1
     try:
         pp = frappe.get_doc("Production Plan", docname)
 
+        if pp.status in ("Closed", "Completed", "Cancelled"):
+            frappe.throw(_("Cannot create Material Request for a {0} Production Plan.").format(pp.status))
+        if pp.get("bom_modification") or pp.get("sales_order_modification"):
+            frappe.throw(_("A BOM or Sales Order modification is pending. Please use Get Update first."))
+
         # Re-fetch pending rows fresh inside the lock, not from any
         # earlier client-side snapshot, so a concurrent update to mr_items
         # (or an MR created by someone else moments ago) is reflected here.
@@ -962,6 +1340,7 @@ def create_material_request_for_pending_items(docname, submit_material_request=1
             # calls — so it requests exactly the shortfall qty per row.
             pp.set("mr_items", pending_rows)
             pp.submit_material_request = submit_material_request
+            pp.flags.pending_mr_flow = True  # stops make_material_request re-routing here
             pp.make_material_request()
             
         except Exception as e:

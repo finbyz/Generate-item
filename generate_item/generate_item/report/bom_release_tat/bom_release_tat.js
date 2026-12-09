@@ -211,14 +211,25 @@ frappe.query_reports["BOM Release TAT"] = {
 			fieldname: "current_status",
 			label: __("Current Status"),
 			fieldtype: "MultiSelectList",
+			default: ["Pending Creation", "Draft"],
+			description: __("Default: Pending Creation and Draft. Choose All to see every status."),
 			get_data: () =>
-				BOM_TAT_STATUSES.map((status) => ({ value: status, label: __(status), description: "" })),
+				["All", ...BOM_TAT_STATUSES].map((status) => ({ value: status, label: __(status), description: "" })),
 			on_change: () => frappe.query_report.refresh(),
 		},
 	],
 
 	onload: function (report) {
 		const me = frappe.query_reports["BOM Release TAT"];
+
+		// A MultiSelectList does not apply an array default, so set it once when the report opens,
+		// unless the user came with their own filters or a specific batch / order / BOM.
+		const params = new URLSearchParams(location.search);
+		const own = ["current_status", "batch", "sales_order", "bom"].some((k) => params.get(k));
+		const current = report.get_filter_value("current_status");
+		if (!own && !(current && current.length)) {
+			report.set_filter_value("current_status", ["Pending Creation", "Draft"]);
+		}
 		report.$report.off("click.bom_release_tat").on("click.bom_release_tat", ".dt-cell", function () {
 			const col_idx = parseInt($(this).attr("data-col-index"), 10);
 			const row_idx = parseInt($(this).attr("data-row-index"), 10);

@@ -322,6 +322,10 @@ def validate_duplicate_mr(doc, method):
     if doc.docstatus != 0:
         return
 
+    # Production Plan "Get Update" is bringing this Draft in line with the plan.
+    if doc.flags.get("pp_draft_mr_sync"):
+        return
+
     # Only proceed if custom_batch_no is set
     if not doc.custom_batch_no:
         return

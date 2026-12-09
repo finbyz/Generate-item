@@ -15,11 +15,8 @@ def validate(doc, method):
         if i.rate == 0:
             frappe.throw(f"Please enter a valid rate for item in line No. {i.idx}. The rate cannot be 0.",
                          title="Zero Rate Found")
-    try:
-        from generate_item.mould_set_management.po_enhancement import on_po_validate_or_save
-        on_po_validate_or_save(doc, method)
-    except Exception as e:
-        frappe.log_error(f"Error updating mould set info on PO {getattr(doc, 'name', 'New')}: {str(e)}", "Mould Set PO Validate")
+    # The "Pattern Set Information" alert on save was removed (TASK40942): pattern sets are now shown
+    # in the "Pattern Association" view on the form (public/js/purchase_order_pattern_set.js).
 
 
 def validate_duplicate_po(doc, method):

@@ -264,7 +264,7 @@ frappe.query_reports["Gate Pass Register"] = {
         }
 
         if (column.fieldname === "aging_days") {
-            if (data.returnable !== "Yes") {
+            if (data.returnable !== "Yes" || data.gp_status === "Closed") {
                 return `<span style="color:#aaa;">—</span>`;
             }
             const days = parseInt(data.aging_days) || 0;
@@ -412,10 +412,10 @@ function filter_rows(rows, state) {
         result = result.filter(r => r.gp_status === state.status_filter);
     }
 
-    // Aging bucket filter (Returnable only)
+    // Aging bucket filter (Returnable only, still pending: Open / Partial)
     if (state.aging_bucket !== "all") {
         result = result.filter(r => {
-            if (r.returnable !== "Yes") return false;
+            if (r.returnable !== "Yes" || !["Open", "Partial"].includes(r.gp_status)) return false;
             const d = parseInt(r.aging_days) || 0;
             if (state.aging_bucket === "0-30") return d <= 30;
             if (state.aging_bucket === "30-60") return d > 30 && d <= 60;
@@ -526,6 +526,8 @@ function inject_kpi_and_toolbar(datatable) {
     const totalReturnable = gpRows.filter(r => r.returnable === "Yes").length;
     const totalOpen = gpRows.filter(r => r.gp_status === "Open").length;
     const totalClosed = gpRows.filter(r => r.gp_status === "Closed").length;
+    const totalPartial = gpRows.filter(r => r.gp_status === "Partial").length;
+    const totalNonReturnable = gpRows.filter(r => r.gp_status === "Non-Returnable").length;
 
     const is_gp_wise = state.view_mode === "gp_wise";
     const statusData = is_gp_wise ? gpRows : data;
@@ -537,8 +539,9 @@ function inject_kpi_and_toolbar(datatable) {
     const closedCount = statusData.filter(r => r.gp_status === "Closed").length;
     const nrCount = statusData.filter(r => r.gp_status === "Non-Returnable").length;
 
-    // Aging bucket counts (off full dataset - Returnable only)
-    const returnableStatusData = statusData.filter(r => r.returnable === "Yes");
+    // Aging bucket counts: unique gate passes (same in every view), Returnable and
+    // still pending (Open / Partial) only. Closed passes do not age.
+    const returnableStatusData = gpRows.filter(r => r.returnable === "Yes" && ["Open", "Partial"].includes(r.gp_status));
     const b0_30 = returnableStatusData.filter(r => (parseInt(r.aging_days) || 0) <= 30).length;
     const b30_60 = returnableStatusData.filter(r => { const d = parseInt(r.aging_days) || 0; return d > 30 && d <= 60; }).length;
     const b60_90 = returnableStatusData.filter(r => { const d = parseInt(r.aging_days) || 0; return d > 60 && d <= 90; }).length;
@@ -556,10 +559,20 @@ function inject_kpi_and_toolbar(datatable) {
         <div class="gp-kpi-value" style="color:#17a2b8;">${totalReturnable}</div>
         <div class="gp-kpi-sub">returnable passes</div>
     </div>
+    <div class="gp-kpi-card gp-kpi-clickable" data-status="Non-Returnable" onclick="gp_quick_filter('Non-Returnable')">
+        <div class="gp-kpi-label">Non Returnable</div>
+        <div class="gp-kpi-value" style="color:#dc2626;">${totalNonReturnable}</div>
+        <div class="gp-kpi-sub">not to be returned</div>
+    </div>
     <div class="gp-kpi-card gp-kpi-clickable" data-status="Open" onclick="gp_quick_filter('Open')">
         <div class="gp-kpi-label">Open</div>
         <div class="gp-kpi-value" style="color:#f39c12;">${totalOpen}</div>
         <div class="gp-kpi-sub">awaiting return</div>
+    </div>
+    <div class="gp-kpi-card gp-kpi-clickable" data-status="Partial" onclick="gp_quick_filter('Partial')">
+        <div class="gp-kpi-label">Partial</div>
+        <div class="gp-kpi-value" style="color:#e67e22;">${totalPartial}</div>
+        <div class="gp-kpi-sub">partly returned</div>
     </div>
     <div class="gp-kpi-card gp-kpi-clickable" data-status="Closed" onclick="gp_quick_filter('Closed')">
         <div class="gp-kpi-label">Closed</div>
@@ -574,6 +587,7 @@ function inject_kpi_and_toolbar(datatable) {
         <button class="gp-filter-btn" data-status="all" onclick="gp_quick_filter('all')">All (${allCount})</button>
         <button class="gp-filter-btn" data-status="returnable" onclick="gp_quick_filter('returnable')">Returnable (${returnableCount})</button>
         <button class="gp-filter-btn" data-status="Open" onclick="gp_quick_filter('Open')">Open (${openCount})</button>
+        <button class="gp-filter-btn" data-status="Partial" onclick="gp_quick_filter('Partial')">Partial (${partialCount})</button>
         <button class="gp-filter-btn" data-status="Closed" onclick="gp_quick_filter('Closed')">Closed (${closedCount})</button>
         <button class="gp-filter-btn" data-status="Non-Returnable" onclick="gp_quick_filter('Non-Returnable')">Non-Returnable (${nrCount})</button>
     </div>

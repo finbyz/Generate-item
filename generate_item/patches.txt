@@ -7,3 +7,5 @@
 generate_item.patches.restore_v16_custom_workspaces
 generate_item.patches.create_pattern_set_transfer_stock_entry_type
 generate_item.patches.backfill_bom_tat_history
+generate_item.patches.po_approval_setup
+generate_item.patches.remove_pattern_movement

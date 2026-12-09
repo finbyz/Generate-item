@@ -521,3 +521,28 @@ def find_duplicate_serial_links(apply=False):
 	for pattern_set in touched:
 		recalculate_pattern_set(pattern_set)
 	return report
+
+
+@frappe.whitelist()
+def mould_set_item_query(doctype, txt, searchfield, start, page_len, filters):
+	"""
+	Filter for the "Pattern Set Item" link filter of the Pattern Set Stock Status report: only items
+	that have an active Pattern Set.
+	"""
+	search_cond = ""
+	if txt:
+		search_cond = "AND (i.name LIKE %(txt)s OR i.item_name LIKE %(txt)s)"
+
+	return frappe.db.sql(
+		f"""
+		SELECT DISTINCT i.name, i.item_name
+		FROM `tabItem` i
+		INNER JOIN `tabPattern Set` ms ON ms.name = i.name OR ms.item = i.name
+		WHERE ms.docstatus != 2 AND ifnull(ms.disable, 0) = 0
+		{search_cond}
+		ORDER BY i.name ASC
+		LIMIT %(start)s, %(page_len)s
+		""",
+		{"txt": f"%{txt}%", "start": start, "page_len": page_len},
+		as_list=1,
+	)

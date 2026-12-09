@@ -1,8 +1,7 @@
 {
  "actions": [],
- "allow_rename": 0,
  "autoname": "naming_series:",
- "creation": "2026-11-02 12:00:00.000000",
+ "creation": "2026-12-08 18:44:59.319526",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -22,7 +21,10 @@
   "target_warehouse",
   "target_supplier",
   "reference_no",
+  "purchase_order",
   "amended_from",
+  "hide_source_supplier_warehouse",
+  "warehouse",
   "section_break_summary",
   "total_moving",
   "total_left_behind",
@@ -118,8 +120,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Transfer Type",
-   "options": "Company to Supplier\nSupplier to Supplier\nSupplier to Company\nCompany to Company",
-   "read_only": 1
+   "options": "Company to Supplier\nSupplier to Supplier\nSupplier to Company\nCompany to Company"
   },
   {
    "fieldname": "column_break_wh",
@@ -152,13 +153,21 @@
    "fieldname": "target_supplier",
    "fieldtype": "Link",
    "label": "Target Supplier",
-   "options": "Supplier",
-   "read_only": 1
+   "options": "Supplier"
   },
   {
    "fieldname": "reference_no",
    "fieldtype": "Data",
    "label": "Reference No"
+  },
+  {
+   "description": "Optional. The Purchase Order this transfer is made for. Cancelling the Purchase Order or this transfer never cancels the other.",
+   "fieldname": "purchase_order",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Purchase Order",
+   "options": "Purchase Order",
+   "search_index": 1
   },
   {
    "fieldname": "amended_from",
@@ -280,13 +289,28 @@
    "fieldname": "remarks",
    "fieldtype": "Small Text",
    "label": "Remarks"
+  },
+  {
+   "depends_on": "eval:doc.hide_source_supplier_warehouse==1",
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.purpose=='Transfer' && doc.transfer_type=='Supplier to Supplier'",
+   "fieldname": "hide_source_supplier_warehouse",
+   "fieldtype": "Check",
+   "label": "Hide Source Supplier Warehouse",
+   "no_copy": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-26 18:00:00.000000",
+ "modified": "2026-12-09 12:58:21.601655",
  "modified_by": "Administrator",
  "module": "Mould Set Management",
  "name": "Pattern Set Transfer",

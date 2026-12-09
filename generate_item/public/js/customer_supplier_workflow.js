@@ -34,7 +34,9 @@ function _apply_cs_approval_control(frm) {
 
 	// Immediately set the indicator to prevent Frappe from showing "Disabled"
 	// while we wait for the backend approval control payload.
-	if (frm.doc.cs_approval_status) {
+	// Not for Customer: its cs_approval_status is obsolete (approval runs through
+	// the standard Workflow), so the old value must not drive the form indicator.
+	if (frm.doctype !== "Customer" && frm.doc.cs_approval_status) {
 		_set_cs_form_indicator(frm, frm.doc.cs_approval_status);
 	}
 

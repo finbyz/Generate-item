@@ -1,0 +1,59 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-02 17:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "workflow",
+  "limits",
+  "help"
+ ],
+ "fields": [
+  {
+   "fieldname": "workflow",
+   "fieldtype": "Link",
+   "label": "Workflow to Keep Updated",
+   "options": "Workflow",
+   "reqd": 1,
+   "description": "The Purchase Order workflow whose steps follow the rows below."
+  },
+  {
+   "fieldname": "limits",
+   "fieldtype": "Table",
+   "label": "Approval Limits",
+   "options": "PO Approval Limit Row"
+  },
+  {
+   "fieldname": "help",
+   "fieldtype": "HTML",
+   "label": "Help",
+   "options": "<p><b>How it works.</b> The item group and the PO total (in company currency) pick one row. In that row, <i>Created By</i> can send the PO for checking, <i>Checked By</i> can send it for approval, and <i>Approved By</i> can approve it. A row for a named item group is used before a blank (All) row, and a parent item group covers its sub-groups. If the item groups on one PO need different approvers, the row with the highest To Amount decides who approves. If no row fits, nobody can proceed and the PO shows why. Each amount must have one row only. Save this page after any change: the workflow and the open POs update by themselves.</p>"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-02 17:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Generate Item",
+ "name": "PO Approval Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Purchase Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

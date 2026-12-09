@@ -7,6 +7,13 @@ from erpnext.buying.doctype.purchase_order.purchase_order import PurchaseOrder
 
 class CustomPurchaseOrder(PurchaseOrder):
 
+    def on_cancel(self):
+        super().on_cancel()
+        # Purchase Order and Pattern Set Transfer are independent: a Pattern Set Transfer linked to this PO
+        # must not block cancelling the PO, and is not cancelled with it. Frappe checks back links
+        # after on_cancel, so this is added after ERPNext set its own list.
+        self.ignore_linked_doctypes = tuple(self.get("ignore_linked_doctypes") or ()) + ("Pattern Set Transfer",)
+
     def update_receiving_percentage(self):
         # Check if ANY item has stock_uom not same as uom
         

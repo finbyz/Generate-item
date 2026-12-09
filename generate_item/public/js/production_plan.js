@@ -244,6 +244,14 @@ function add_get_update_button(frm, group) {
                             callback: function (r) {
                                 if (r.exc) return frappe.dom.unfreeze();
                                 frappe.show_alert({ message: __("Production Plan updated"), indicator: "green" });
+                                const warnings = (r.message && r.message.warnings) || [];
+                                if (warnings.length) {
+                                    frappe.msgprint({
+                                        title: __("Production Plan updated, please check"),
+                                        indicator: "orange",
+                                        message: "<ul>" + warnings.map(w => "<li>" + frappe.utils.escape_html(w) + "</li>").join("") + "</ul>",
+                                    });
+                                }
                                 Promise.resolve(frm.reload_doc()).finally(() => frappe.dom.unfreeze());
                             },
                             error: () => frappe.dom.unfreeze(),
@@ -299,6 +307,32 @@ function add_create_material_request_button(frm, group) {
                 group
             );
             frm.remove_custom_button(__("Material Request"), "Create");
+        },
+    });
+}
+
+// Core "Create > Material Request" shows whenever quantity > requested_qty,
+// which ignores Draft MRs. For updated plans / plans with a Draft MR, hide it
+// when nothing is pending. Plans outside that scope keep core behaviour.
+function hide_core_material_request_button(frm) {
+    if (frm.doc.docstatus !== 1 || !(frm.doc.mr_items || []).length) {
+        return;
+    }
+
+    // Pending BOM / Sales Order modification: user must click "Get Update" first.
+    if (frm.doc.bom_modification || frm.doc.sales_order_modification) {
+        frm.remove_custom_button(__("Material Request"), __("Create"));
+        return;
+    }
+
+    frappe.call({
+        method: "generate_item.utils.production_plan.get_pending_mr_items",
+        args: { docname: frm.doc.name },
+        callback: function (r) {
+            const res = r.message;
+            if (res && cint(res.in_scope) && !cint(res.pending_count)) {
+                frm.remove_custom_button(__("Material Request"), __("Create"));
+            }
         },
     });
 }
@@ -508,6 +542,7 @@ frappe.ui.form.on('Production Plan', {
             frm.page.remove_inner_button(__("Update / Create Work Order"), UPDATE_GROUP);
             frm.page.remove_inner_button(__("Create Material Request"), UPDATE_GROUP);
         }
+        hide_core_material_request_button(frm);
 
         custom_transfer_materials(frm)
 

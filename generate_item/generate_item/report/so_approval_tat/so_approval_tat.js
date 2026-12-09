@@ -199,6 +199,7 @@ frappe.query_reports["SO Approval TAT"] = {
 	onload: function (report) {
 		const me = frappe.query_reports["SO Approval TAT"];
 		me._report = report;
+		me._pending_mrb = {};
 		me._pending_changes = {};
 
 		const status = report.get_filter_value("status");
@@ -227,13 +228,124 @@ frappe.query_reports["SO Approval TAT"] = {
 
 			me._open_inline_editor($(this), row_data);
 		});
+
+		// MRB Status / MRB Remark cells open their own inline editor (TASK42115)
+		report.$report.off("click.so_mrb").on("click.so_mrb", ".dt-cell", function (e) {
+			if ($(e.target).closest(".inline-editor").length) return;
+
+			const col_idx = parseInt($(this).attr("data-col-index"), 10);
+			const row_idx = parseInt($(this).attr("data-row-index"), 10);
+			const col = report.datatable ? report.datatable.getColumn(col_idx) : null;
+			const fieldname = col ? (col.fieldname || col.id) : null;
+			if (!["mrb_status", "mrb_remark"].includes(fieldname)) return;
+
+			const row_data = (report.data || [])[row_idx];
+			if (!row_data || !row_data.sales_order) return;
+
+			me._open_mrb_editor($(this), row_data, fieldname);
+		});
+	},
+
+	MRB_STATUS_OPTIONS: ["", "Pending", "Submitted", "Commented", "Approved"],
+
+	_mrb_value: function (row_data, fieldname) {
+		const me = frappe.query_reports["SO Approval TAT"];
+		const pending = (me._pending_mrb || {})[row_data.sales_order];
+		if (pending && pending[fieldname] !== undefined) return pending[fieldname];
+		return row_data[fieldname] || "";
+	},
+
+	_mrb_html: function (row_data, fieldname) {
+		const me = frappe.query_reports["SO Approval TAT"];
+		const pending = (me._pending_mrb || {})[row_data.sales_order];
+		const is_pending = !!(pending && pending[fieldname] !== undefined);
+		const val = me._mrb_value(row_data, fieldname);
+		const display = frappe.utils.escape_html(val || "");
+		const empty = `<span style="color:var(--text-muted);">${__("User Entry")}</span>`;
+		if (is_pending) {
+			return `<span style="display:block; background:var(--alert-bg-warning, var(--bg-yellow, #fef9c3)); color:var(--alert-text-warning, var(--text-on-yellow, #854d0e)); border-left:3px solid var(--yellow-500, #facc15); padding:2px 6px; border-radius:2px; cursor:cell;" title="${__("Unsaved - click Save Changes to apply")}">${display || empty}</span>`;
+		}
+		return `<span style="cursor:cell;" title="${__("Click to edit")}">${display || empty}</span>`;
+	},
+
+	_open_mrb_editor: function ($cell, row_data, fieldname) {
+		const me = frappe.query_reports["SO Approval TAT"];
+		if ($cell.find(".inline-editor").length) return;
+
+		$cell.css("position", "relative");
+		$(document).trigger("close_so_remark_inline_editor");
+
+		let closed = false;
+		const so = row_data.sales_order;
+		const cur_value = me._mrb_value(row_data, fieldname);
+		const style = `position:absolute; top:0; left:0; width:100%; height:100%; z-index:100; font-size:12px; border:2px solid var(--primary, var(--blue-500, #3b82f6)); background:var(--control-bg, var(--card-bg, #ffffff)); color:var(--text-color, #1f272e); padding:2px 6px; border-radius:3px; outline:none; box-shadow:0 2px 6px rgba(0,0,0,0.15);`;
+
+		let $editor;
+		if (fieldname === "mrb_status") {
+			const opts = me.MRB_STATUS_OPTIONS.map((o) =>
+				`<option value="${o}" ${o === cur_value ? "selected" : ""}>${o || ""}</option>`).join("");
+			$editor = $(`<select class="inline-editor form-control input-sm" style="${style}">${opts}</select>`);
+		} else {
+			$editor = $(`<input type="text" class="inline-editor form-control input-sm" value="${frappe.utils.escape_html(cur_value)}" style="${style}"/>`);
+		}
+
+		const close = (should_stage) => {
+			if (closed) return;
+			closed = true;
+			$(document).off("pointerdown.so_mrb_inline_editor close_so_remark_inline_editor");
+
+			if (should_stage) {
+				const new_value = String($editor.val() || "").trim();
+				if (new_value !== cur_value) {
+					me._pending_mrb[so] = Object.assign({}, me._pending_mrb[so], { [fieldname]: new_value });
+					me._update_save_button();
+				}
+			}
+			$editor.remove();
+			me._paint_mrb_cell($cell, row_data, fieldname);
+		};
+
+		$(document).on("close_so_remark_inline_editor", () => close(true));
+
+		$editor.on("keydown", (e) => {
+			if (e.key === "Enter") {
+				e.preventDefault();
+				close(true);
+			} else if (e.key === "Escape") {
+				e.preventDefault();
+				close(false);
+			}
+		});
+		$editor.on("click pointerdown mousedown", (e) => e.stopPropagation());
+		if (fieldname === "mrb_status") {
+			$editor.on("change", () => close(true));
+		}
+
+		$cell.append($editor);
+		$editor.focus();
+
+		setTimeout(() => {
+			$(document).on("pointerdown.so_mrb_inline_editor", (e) => {
+				if (!$(e.target).closest($cell).length) close(true);
+			});
+		}, 100);
+	},
+
+	_paint_mrb_cell: function ($cell, row_data, fieldname) {
+		const me = frappe.query_reports["SO Approval TAT"];
+		let $target = $cell.find(".dt-cell__content");
+		if (!$target.length) {
+			$target = $('<div class="dt-cell__content"></div>');
+			$cell.prepend($target);
+		}
+		$target.html(me._mrb_html(row_data, fieldname));
 	},
 
 	_update_save_button: function () {
 		const me = frappe.query_reports["SO Approval TAT"];
 		if (!me._save_btn) return;
 
-		const count = Object.keys(me._pending_changes || {}).length;
+		const count = Object.keys(me._pending_changes || {}).length + Object.keys(me._pending_mrb || {}).length;
 		if (count > 0) {
 			me._save_btn
 				.html(`<i class="fa fa-save mr-1"></i>${__("Save Changes")} (${count})`)
@@ -332,7 +444,8 @@ frappe.query_reports["SO Approval TAT"] = {
 	_save_all_changes: function () {
 		const me = frappe.query_reports["SO Approval TAT"];
 		const changes = me._pending_changes || {};
-		const count = Object.keys(changes).length;
+		const mrb_changes = me._pending_mrb || {};
+		const count = Object.keys(changes).length + Object.keys(mrb_changes).length;
 
 		if (!count) {
 			frappe.show_alert({ message: __("No pending changes to save."), indicator: "blue" }, 3);
@@ -343,7 +456,7 @@ frappe.query_reports["SO Approval TAT"] = {
 			`<i class="fa fa-spinner fa-spin mr-1"></i>${__("Saving…")}`
 		);
 
-		frappe.call({
+		const run_remarks = () => frappe.call({
 			method: "generate_item.generate_item.report.so_approval_tat.so_approval_tat.bulk_update_remarks",
 			args: { changes: changes },
 			freeze: true,
@@ -365,6 +478,24 @@ frappe.query_reports["SO Approval TAT"] = {
 				me._update_save_button();
 			},
 		});
+
+		// MRB Status / MRB Remark edits are saved first (TASK42115), then the existing remark save runs
+		if (Object.keys(mrb_changes).length) {
+			frappe.call({
+				method: "generate_item.generate_item.report.so_approval_tat.so_approval_tat.bulk_update_mrb",
+				args: { changes: mrb_changes },
+				callback: function (r) {
+					if (r.message) me._pending_mrb = {};
+					run_remarks();
+				},
+				error: function () {
+					me._save_btn && me._save_btn.prop("disabled", false);
+					me._update_save_button();
+				},
+			});
+		} else {
+			run_remarks();
+		}
 	},
 
 	_paint_cell: function ($cell, val, pending) {
@@ -417,6 +548,10 @@ frappe.query_reports["SO Approval TAT"] = {
 			}
 
 			return `<span style="cursor:cell;" title="${__("Click to edit")}">${display || empty}</span>`;
+		}
+
+		if (data && ["mrb_status", "mrb_remark"].includes(column.fieldname)) {
+			return me._mrb_html(data, column.fieldname);
 		}
 
 		value = default_formatter(value, row, column, data);

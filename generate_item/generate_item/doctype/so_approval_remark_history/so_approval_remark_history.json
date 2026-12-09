@@ -8,7 +8,9 @@
  "field_order": [
   "modified_by1",
   "modified_on",
-  "remark"
+  "remark",
+  "mrb_status",
+  "mrb_remark"
  ],
  "fields": [
   {
@@ -30,6 +32,20 @@
    "in_list_view": 1,
    "label": "Modified By",
    "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mrb_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "MRB Status",
+   "options": "Pending\nSubmitted\nCommented\nApproved",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mrb_remark",
+   "fieldtype": "Small Text",
+   "label": "MRB Remark",
    "read_only": 1
   }
  ],
