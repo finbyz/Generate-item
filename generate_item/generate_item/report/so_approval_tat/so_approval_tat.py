@@ -5,7 +5,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_months, date_diff, getdate, now_datetime, nowdate, today
+from frappe.utils import add_days, add_months, date_diff, flt, getdate, now_datetime, nowdate, today
 
 REMARK_CHILD_DT = "SO Approval Remark History"
 
@@ -36,6 +36,12 @@ def get_columns():
 		# Editable from the report (see .js) - latest row of the SO Approval Remark History table
 		{"label": _("Remark"), "fieldname": "remark", "fieldtype": "Small Text", "width": 280, "editable": 1},
 		{"label": _("Updated On"), "fieldname": "updated_on", "fieldtype": "Date", "width": 100},
+		# MRB columns (TASK42115). MRB Status / MRB Remark are editable from the report (see .js)
+		{"label": _("Last Invoice Date"), "fieldname": "last_invoice_date", "fieldtype": "Date", "width": 120},
+		{"label": _("MRB Documents Required"), "fieldname": "mrb_documents_required", "fieldtype": "Data", "width": 150},
+		{"label": _("Amount of Final Documents"), "fieldname": "final_documents_amount", "fieldtype": "Currency", "width": 170},
+		{"label": _("MRB Status"), "fieldname": "mrb_status", "fieldtype": "Data", "width": 120, "editable": 1},
+		{"label": _("MRB Remark"), "fieldname": "mrb_remark", "fieldtype": "Small Text", "width": 240, "editable": 1},
 	]
 
 
@@ -54,6 +60,9 @@ def get_data(filters):
 			so.customer_name,
 			so.po_no,
 			so.po_date,
+			so.mrb_documents_required AS mrb_documents_required,
+			so.retention_percentage AS retention_percentage,
+			so.base_net_total AS net_total_for_mrb,
 			DATE(so.creation) AS created_on,
 			(
 				SELECT DATE(MAX(sc.modification_time))
@@ -77,6 +86,8 @@ def get_data(filters):
 	names = [d.sales_order for d in orders]
 	sales_persons = get_top_two_sales_persons(names)
 	remarks = get_latest_remarks(names)
+	last_invoices = get_last_invoice_dates(names)
+	mrb_rows = get_latest_mrb(names)
 	today_date = getdate(today())
 	data = []
 
@@ -95,6 +106,8 @@ def get_data(filters):
 
 		sp = sales_persons.get(d.sales_order, [])
 		rem = remarks.get(d.sales_order, {})
+		mrb = mrb_rows.get(d.sales_order, {})
+		mrb_required = d.mrb_documents_required or ""
 
 		data.append({
 			"sales_order": d.sales_order,
@@ -114,6 +127,11 @@ def get_data(filters):
 			"total_days": entry_days + approval_days,
 			"remark": rem.get("remark") or "",
 			"updated_on": getdate(rem["modified_on"]) if rem.get("modified_on") else None,
+			"last_invoice_date": last_invoices.get(d.sales_order),
+			"mrb_documents_required": mrb_required,
+			"final_documents_amount": get_final_documents_amount(d.net_total_for_mrb, d.retention_percentage, mrb_required),
+			"mrb_status": mrb.get("mrb_status") or "",
+			"mrb_remark": mrb.get("mrb_remark") or "",
 		})
 
 	return data
@@ -152,6 +170,52 @@ def get_latest_remarks(order_names):
 	)
 	result = {}
 	for r in rows:  # later rows overwrite earlier ones -> latest wins
+		result[r.parent] = r
+	return result
+
+
+def get_last_invoice_dates(order_names):
+	"""Posting date of the most recently created (non-cancelled) Sales Invoice made against each Sales Order."""
+	rows = frappe.db.sql(
+		"""
+		SELECT sii.sales_order, si.posting_date
+		FROM `tabSales Invoice Item` sii
+		INNER JOIN `tabSales Invoice` si ON si.name = sii.parent
+		WHERE sii.sales_order IN %(names)s AND si.docstatus < 2
+		ORDER BY si.creation, si.name
+		""",
+		{"names": order_names},
+		as_dict=True,
+	)
+	result = {}
+	for r in rows:  # later (newer) invoices overwrite earlier ones
+		result[r.sales_order] = r.posting_date
+	return result
+
+
+def get_final_documents_amount(net_total, retention_percentage, mrb_required):
+	"""Net total x retention % / 100. Only when MRB Documents Required = Yes."""
+	if mrb_required != "Yes":
+		return 0
+	percent = flt(str(retention_percentage or "").replace("%", "").strip())
+	return flt(flt(net_total) * percent / 100, 2)
+
+
+def get_latest_mrb(order_names):
+	"""Latest MRB Status / MRB Remark per Sales Order (latest row that has either value)."""
+	rows = frappe.db.sql(
+		f"""
+		SELECT parent, mrb_status, mrb_remark
+		FROM `tab{REMARK_CHILD_DT}`
+		WHERE parenttype = 'Sales Order' AND parent IN %(names)s
+			AND (IFNULL(mrb_status, '') != '' OR IFNULL(mrb_remark, '') != '')
+		ORDER BY parent, idx
+		""",
+		{"names": order_names},
+		as_dict=True,
+	)
+	result = {}
+	for r in rows:
 		result[r.parent] = r
 	return result
 
@@ -300,6 +364,69 @@ def bulk_update_remarks(changes):
 			"modified_on": now,
 			"remark": remark,
 		})
+		row.insert(ignore_permissions=True)
+		frappe.clear_document_cache("Sales Order", so)
+		updated += 1
+
+	return {"updated": updated}
+
+
+MRB_STATUS_OPTIONS = ("Pending", "Submitted", "Commented", "Approved")
+
+
+@frappe.whitelist()
+def bulk_update_mrb(changes):
+	"""Save MRB Status / MRB Remark edits from the report (Draft, Submitted and Approved orders).
+	changes: JSON string or dict of {sales_order: {"mrb_status": ..., "mrb_remark": ...}}
+	Each save appends a new row to the SO Approval Remark History log. The current Remark is
+	copied into the new row so the existing Remark column keeps showing the same text."""
+	if isinstance(changes, str):
+		changes = frappe.parse_json(changes)
+	if not changes or not isinstance(changes, dict):
+		return {"updated": 0}
+
+	parentfield = get_remark_parentfield()
+	now = now_datetime()
+	user = frappe.session.user
+	updated = 0
+
+	for so, change in changes.items():
+		if not isinstance(change, dict):
+			continue
+		if not frappe.has_permission("Sales Order", "write", so):
+			continue
+
+		current = get_latest_mrb([so]).get(so, {})
+		status = change.get("mrb_status", current.get("mrb_status") or "") or ""
+		remark = change.get("mrb_remark", current.get("mrb_remark") or "") or ""
+		remark = remark.strip()
+		if status and status not in MRB_STATUS_OPTIONS:
+			frappe.throw(_("Invalid MRB Status {0} for {1}").format(status, so))
+		if status == (current.get("mrb_status") or "") and remark == (current.get("mrb_remark") or "").strip():
+			continue
+
+		last = frappe.db.sql(
+			f"""
+			SELECT remark, idx FROM `tab{REMARK_CHILD_DT}`
+			WHERE parent = %s AND parenttype = 'Sales Order' AND parentfield = %s
+			ORDER BY idx DESC LIMIT 1
+			""",
+			(so, parentfield),
+			as_dict=True,
+		)
+		row = frappe.get_doc({
+			"doctype": REMARK_CHILD_DT,
+			"parent": so,
+			"parenttype": "Sales Order",
+			"parentfield": parentfield,
+			"idx": (last[0].idx if last else 0) + 1,
+			"modified_by1": user,
+			"modified_on": now,
+			"remark": last[0].remark if last else "",
+			"mrb_status": status,
+			"mrb_remark": remark,
+		})
+		# Direct child insert: the parent may be submitted, so no parent save/validation
 		row.insert(ignore_permissions=True)
 		frappe.clear_document_cache("Sales Order", so)
 		updated += 1
