@@ -439,6 +439,11 @@ scheduler_events = {
         ],
          "*/5 * * * *": [
             "generate_item.utils.repot_email_schedule.process_scheduled_reports"
+        ],
+        # Pending Pattern Set Transfer email: own scheduler, every morning at 9:00. The function sends
+        # to each branch group only when 3 days passed since that group's last email.
+        "0 9 * * *": [
+            "generate_item.mould_set_management.report.pending_pattern_set_transfer.pending_pattern_set_transfer.scheduled_email"
         ]
     }
 
