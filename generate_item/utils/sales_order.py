@@ -69,6 +69,27 @@ def validate(doc, method):
             i.bom_no = ""
     # validate_duplicate_so(doc, method)
     check_warranty(doc)
+    validate_retention_percentage(doc)
+
+
+def validate_retention_percentage(doc):
+    """Retention Percentage must be a plain number (0 to 100), no % sign or text.
+    SO Approval TAT multiplies the net total by this value."""
+    value = str(doc.get("retention_percentage") or "").strip()
+    if not value:
+        # mandatory_depends_on is enforced only in the browser, so enforce it here too
+        if doc.get("mrb_documents_required") == "Yes":
+            frappe.throw(
+                frappe._("Retention Percentage is mandatory when MRB Documents Required is Yes."),
+                title=frappe._("Retention Percentage Required"),
+            )
+        return
+    import re
+    if not re.fullmatch(r"\d+(\.\d+)?", value) or float(value) > 100:
+        frappe.throw(
+            frappe._("Retention Percentage must be a number between 0 and 100 without the % sign, for example 5."),
+            title=frappe._("Invalid Retention Percentage"),
+        )
 
 def on_update(doc, method):
     for i in doc.items:

@@ -2636,4 +2636,21 @@ frappe.ui.form.on('Sales Order Item', {
     }
 });
 
-
+// Retention Percentage: numbers only (no % sign), because SO Approval TAT multiplies by it.
+frappe.ui.form.on('Sales Order', {
+    retention_percentage(frm) {
+        const raw = String(frm.doc.retention_percentage || '');
+        if (!raw) return;
+        const cleaned = raw.replace(/[^0-9.]/g, '').replace(/^(\d*\.\d*)\..*$/, '$1');
+        if (cleaned !== raw.trim()) {
+            frappe.show_alert({ message: __('Retention Percentage: enter only a number (no % sign).'), indicator: 'orange' });
+            frm.set_value('retention_percentage', cleaned);
+        }
+    },
+    validate(frm) {
+        const v = String(frm.doc.retention_percentage || '').trim();
+        if (v && (!/^\d+(\.\d+)?$/.test(v) || parseFloat(v) > 100)) {
+            frappe.throw(__('Retention Percentage must be a number between 0 and 100 without the % sign.'));
+        }
+    }
+});
