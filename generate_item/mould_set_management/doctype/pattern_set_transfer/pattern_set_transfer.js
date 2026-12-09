@@ -47,13 +47,66 @@ frappe.ui.form.on('Pattern Set Transfer', {
 		frm.trigger('update_counts');
 		frm.trigger('show_incomplete_warning');
 		frm.trigger('lock_required_rows');
+		frm.trigger('set_transfer_type_options');
 	},
 
 	purpose: function(frm) {
 		frm.trigger('refresh_purpose_filters');
 	},
 
+	// Transfer Type options depend on Purpose:
+	// Transfer -> Company to Supplier / Supplier to Supplier, Return -> Supplier to Company
+	// Runs synchronously (no server call) so the dropdown is always right straight away.
+	// 1. options for the Purpose, 2. value for the Transfer Type, 3. Hide Source Supplier Warehouse flag.
+	set_transfer_type_options: function(frm) {
+		const doc = frm.doc;
+		const editable = doc.docstatus === 0;
+		let options = ['Company to Supplier', 'Supplier to Supplier', 'Supplier to Company', 'Company to Company'];
+		let value = doc.transfer_type || '';
+
+		if (doc.purpose === 'Transfer') {
+			options = ['Company to Supplier', 'Supplier to Supplier'];
+		} else if (doc.purpose === 'Return') {
+			options = ['Supplier to Company'];
+		}
+
+		if (editable) {
+			if (doc.purpose === 'Return') {
+				value = 'Supplier to Company';
+			} else if (doc.source_warehouse && doc.target_warehouse) {
+				// same rule as the server: derived from the source and target supplier
+				const src = !!doc.source_supplier, tgt = !!doc.target_supplier;
+				value = !src && tgt ? 'Company to Supplier'
+					: src && tgt ? 'Supplier to Supplier'
+					: src ? 'Supplier to Company' : 'Company to Company';
+			} else if (!options.includes(value)) {
+				value = '';
+			}
+		}
+
+		// an already chosen / saved value outside the list stays visible
+		if (value && !options.includes(value)) options = options.concat(value);
+
+		// touch the field only when something really changed (no flicker, no extra refresh)
+		const options_str = [''].concat(options).join('\n');
+		if (frm._transfer_type_options !== options_str) {
+			frm._transfer_type_options = options_str;
+			frm.set_df_property('transfer_type', 'options', options_str);
+			frm.refresh_field('transfer_type');
+		}
+		if (editable && doc.transfer_type !== value) {
+			frm.set_value('transfer_type', value);
+		}
+
+		// Hide Source Supplier Warehouse only makes sense for Transfer + Supplier to Supplier
+		if (editable && doc.hide_source_supplier_warehouse
+			&& !(doc.purpose === 'Transfer' && value === 'Supplier to Supplier')) {
+			frm.set_value('hide_source_supplier_warehouse', 0);
+		}
+	},
+
 	refresh_purpose_filters: function(frm) {
+		frm.trigger('set_transfer_type_options');
 		frm.refresh_field('pattern_set');
 		frm.refresh_field('target_warehouse');
 		frm.trigger('show_incomplete_warning');
@@ -136,33 +189,24 @@ frappe.ui.form.on('Pattern Set Transfer', {
 		});
 	},
 
+	// Target Supplier = Warehouse.custom_supplier of the selected Target Warehouse
 	target_warehouse: function(frm) {
-		if (frm.doc.target_warehouse) {
-			frappe.db.get_value('Warehouse', frm.doc.target_warehouse, 'custom_supplier', function(r) {
-				frm.set_value('target_supplier', (r && r.custom_supplier) ? r.custom_supplier : '');
-				frm.trigger('calculate_transfer_type');
-			});
-		} else {
+		const warehouse = frm.doc.target_warehouse;
+		if (!warehouse) {
 			frm.set_value('target_supplier', '');
-			frm.trigger('calculate_transfer_type');
+			frm.trigger('set_transfer_type_options');
+			return;
 		}
+		frappe.db.get_value('Warehouse', warehouse, 'custom_supplier', function(r) {
+			if (frm.doc.target_warehouse !== warehouse) return; // user already picked another one
+			frm.set_value('target_supplier', (r && r.custom_supplier) || '');
+			frm.trigger('set_transfer_type_options');
+		});
 	},
 
+	// kept for the existing callers: everything now runs in set_transfer_type_options
 	calculate_transfer_type: function(frm) {
-		let src_sup = frm.doc.source_supplier;
-		let tgt_sup = frm.doc.target_supplier;
-
-		if (frm.doc.source_warehouse && frm.doc.target_warehouse) {
-			if (!src_sup && tgt_sup) {
-				frm.set_value('transfer_type', 'Company to Supplier');
-			} else if (src_sup && tgt_sup) {
-				frm.set_value('transfer_type', 'Supplier to Supplier');
-			} else if (src_sup && !tgt_sup) {
-				frm.set_value('transfer_type', 'Supplier to Company');
-			} else {
-				frm.set_value('transfer_type', 'Company to Company');
-			}
-		}
+		frm.trigger('set_transfer_type_options');
 	},
 
 	show_incomplete_warning: function(frm) {
@@ -315,3 +359,214 @@ frappe.ui.form.on('Pattern Set Transfer Item', {
 		frm.set_value('total_qty', total);
 	},
 });
+
+// ------------------------------------------------------------------
+// Purchase Order link (PT requirement 08-Dec-2026)
+// ------------------------------------------------------------------
+frappe.ui.form.on('Pattern Set Transfer', {
+	setup: function(frm) {
+		// Cancel goes straight to the transfer: it cancels its own Stock Entry (and Component Change) on the
+		// server. The "Cancel All" dialog would try the Stock Entry first, which the stock guard refuses.
+		frm.ignore_doctypes_on_cancel_all = ['Stock Entry', 'Serial and Batch Bundle'];
+
+		// Purchase Order: submitted, open POs of the Target Supplier and company
+		frm.set_query('purchase_order', function() {
+			let filters = {
+				docstatus: 1,
+				status: ['not in', ['Closed', 'On Hold', 'Completed']],
+			};
+			if (frm.doc.target_supplier) filters.supplier = frm.doc.target_supplier;
+			if (frm.doc.company) filters.company = frm.doc.company;
+			return { filters: filters };
+		});
+	},
+
+	refresh: function(frm) {
+		if (frm.doc.purchase_order && frm.doc.docstatus !== 2) {
+			frm.add_custom_button(__('Pattern Availability'), () => generate_item_pst.show_availability(frm));
+		}
+	},
+
+	purchase_order: function(frm) {
+		if (!frm.doc.purchase_order) return;
+		frappe.db.get_value('Purchase Order', frm.doc.purchase_order, ['supplier', 'company']).then((r) => {
+			const po = r.message || {};
+			if (po.company && !frm.doc.company) frm.set_value('company', po.company);
+			if (po.supplier) generate_item_pst.fill_supplier_warehouse(frm, po.supplier, 'target_warehouse');
+		});
+	},
+});
+
+// ------------------------------------------------------------------ helpers
+const generate_item_pst = {
+	METHOD_BASE: "generate_item.mould_set_management.po_pattern_set_transfer",
+
+	// Fill the warehouse from the supplier when it is empty and the supplier has exactly one warehouse
+	// (Warehouse > Supplier). With several warehouses the user picks one.
+	fill_supplier_warehouse(frm, supplier, warehouse_field) {
+		if (!supplier || frm.doc[warehouse_field] || frm.doc.docstatus !== 0) return;
+		frappe.call({
+			method: `${this.METHOD_BASE}.get_supplier_warehouses`,
+			args: { supplier: supplier },
+			callback: (r) => {
+				const list = r.message || [];
+				if (list.length === 1 && !frm.doc[warehouse_field]) {
+					frm.set_value(warehouse_field, list[0]);
+				} else if (list.length > 1) {
+					frappe.show_alert({
+						message: __("Supplier {0} has {1} warehouses. Please select one.", [supplier, list.length]),
+						indicator: "blue",
+					});
+				}
+			},
+		});
+	},
+
+	// Pattern Availability for the Purchase Order: castings, their pattern sets, where each set is,
+	// whether it is at the PO supplier, and the Pattern Set Transfer made for the PO. Excel-style table.
+	show_availability(frm) {
+		const po = frm.doc.purchase_order;
+		if (!po) return;
+		const D = "pma";
+		const esc = (v) => frappe.utils.escape_html(v === undefined || v === null ? "" : String(v));
+		if (!document.getElementById(`${D}-style`)) {
+			$(`<style id="${D}-style">`).text(`
+				.${D}-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+				.${D}-kpi { text-align: left; border: 1px solid var(--border-color); border-radius: var(--border-radius-lg);
+					background: var(--card-bg); padding: 10px 12px; cursor: pointer; }
+				.${D}-kpi.active { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+				.${D}-kpi .v { font-size: 22px; font-weight: 600; line-height: 1.2; }
+				.${D}-kpi .l { font-size: var(--text-xs); color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
+				.${D}-kpi.ok .v { color: var(--green-600, #2f9e44); } .${D}-kpi.bad .v { color: var(--red-600, #e03131); }
+				.${D}-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+				.${D}-search { flex: 1 1 260px; max-width: 460px; }
+				.${D}-count { color: var(--text-muted); font-size: var(--text-sm); }
+				.${D}-scroll { max-height: calc(100vh - 360px); min-height: 200px; overflow: auto; }
+				.${D}-t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); background: #fff;
+					border-top: 1px solid var(--gray-400, #adb5bd); border-left: 1px solid var(--gray-400, #adb5bd); }
+				.${D}-t th, .${D}-t td { background: #fff; padding: 6px 10px; vertical-align: middle;
+					border-right: 1px solid var(--gray-400, #adb5bd); border-bottom: 1px solid var(--gray-400, #adb5bd); }
+				.${D}-t thead th { position: sticky; top: 0; z-index: 2; background: #D9D9D9; color: #212529;
+					font-weight: 600; text-align: center; white-space: nowrap; }
+				.${D}-t tr.hd td { background: #F2F2F2; color: #212529; text-align: center; font-weight: 600; padding: 9px 10px; }
+				.${D}-t td.c { text-align: center; white-space: nowrap; width: 1%; }
+				.${D}-t .complete, .${D}-t .yes { color: var(--green-600, #2f9e44); font-weight: 600; }
+				.${D}-t .incomplete { color: var(--orange-600, #e8590c); font-weight: 600; }
+				.${D}-t .no { color: var(--red-600, #e03131); font-weight: 600; }
+				.${D}-t .muted { color: var(--text-muted); }
+				.${D}-empty { padding: 40px 12px; text-align: center; color: var(--text-muted); }
+			`).appendTo(document.head);
+		}
+
+		const link = (doctype, name) =>
+			name ? `<a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(name)}" target="_blank">${esc(name)}</a>` : "";
+
+		const dialog = new frappe.ui.Dialog({
+			title: __("Pattern Availability: {0}", [po]),
+			size: "extra-large",
+			fields: [{ fieldtype: "HTML", fieldname: "body" }],
+			primary_action_label: __("Download Excel"),
+			primary_action: () => {
+				open_url_post(`/api/method/${this.METHOD_BASE}.download_po_pattern_availability_excel`, {
+					purchase_order: po,
+				});
+				frappe.show_alert({ message: __("Preparing Excel file..."), indicator: "blue" });
+			},
+		});
+		const $body = dialog.fields_dict.body.$wrapper;
+		const ui = { filter: "all", q: "" };
+		let data = null;
+
+		$body.html(`<div class="${D}-kpis"></div>
+			<div class="${D}-bar">
+				<input type="search" class="form-control input-sm ${D}-search"
+					placeholder="${__("Search casting, drawing no, pattern item, pattern set, serial no or warehouse")}">
+				<span class="${D}-count"></span>
+			</div>
+			<div class="${D}-scroll"><div class="${D}-empty">${__("Loading...")}</div></div>`);
+
+		const group_state = (g) => (g.covered ? "covered" : g.lines.some((l) => l.pattern_set) ? "pending" : "nopattern");
+
+		const draw = () => {
+			const t = data.totals;
+			const tile = (f, v, l, cls = "") =>
+				`<button type="button" class="${D}-kpi ${cls} ${ui.filter === f ? "active" : ""}" data-f="${f}">
+					<div class="v">${v}</div><div class="l">${l}</div></button>`;
+			$body.find(`.${D}-kpis`).html(
+				tile("all", t.castings, __("Castings")) +
+					tile("covered", t.covered, __("At Supplier / Transferred"), "ok") +
+					tile("pending", t.pending, __("Pending Transfer"), t.pending ? "bad" : "") +
+					tile("nopattern", t.no_pattern, __("No Pattern Set"))
+			);
+
+			const q = ui.q;
+			let shown = 0;
+			const html = data.groups
+				.map((g) => {
+					if (ui.filter !== "all" && group_state(g) !== ui.filter) return "";
+					const text = (x) => (x || "").toString().toLowerCase();
+					const hit = !q || text(g.heading).includes(q) || g.lines.some((l) =>
+						[l.pattern_item, l.pattern_set, l.serial_no, l.warehouse, l.status, l.transfer].some((v) => text(v).includes(q)));
+					if (!hit) return "";
+					shown++;
+					const rows = g.lines
+						.map((l) => {
+							if (l.kind === "more") {
+								return `<tr><td></td><td colspan="7" class="muted">${__("{0}: {1} more serial no(s) not in a Pattern Set. Download Excel for the full list.", [esc(l.pattern_item), l.hidden])}</td></tr>`;
+							}
+							const st = l.kind === "complete" || l.kind === "incomplete" ? l.kind : "muted";
+							const at = l.pattern_set ? (l.at_supplier ? `<span class="yes">${__("Yes")}</span>` : `<span class="no">${__("No")}</span>`) : "";
+							const mv = l.transfer ? `${link("Pattern Set Transfer", l.transfer)} <span class="muted">(${__(l.transfer_status)})</span>` : "";
+							return `<tr>
+								<td class="c">${l.sr || ""}</td>
+								<td>${esc(l.pattern_item)}</td>
+								<td>${link("Pattern Set", l.pattern_set)}</td>
+								<td class="c"><span class="${st}">${esc(__(l.status || ""))}</span></td>
+								<td>${link("Serial No", l.serial_no)}</td>
+								<td>${esc(l.warehouse)}</td>
+								<td class="c">${at}</td>
+								<td>${mv}</td>
+							</tr>`;
+						})
+						.join("");
+					return `<tbody><tr class="hd"><td colspan="8" title="${esc(g.item_name)}">${esc(g.heading)}</td></tr>${rows}</tbody>`;
+				})
+				.join("");
+
+			$body.find(`.${D}-count`).text(__("Showing {0} of {1} castings", [shown, data.groups.length]));
+			$body.find(`.${D}-scroll`).html(
+				shown
+					? `<table class="${D}-t"><thead><tr>
+						<th>${__("Sr. No.")}</th><th>${__("Pattern Item")}</th><th>${__("Pattern Set")}</th><th>${__("Status")}</th>
+						<th>${__("Serial No.")}</th><th>${__("Warehouse")}</th><th>${__("At Supplier")}</th><th>${__("Pattern Set Transfer")}</th>
+					</tr></thead>${html}</table>`
+					: `<div class="${D}-empty">${data.groups.length ? __("Nothing matches the search or filter.") : __("No casting items with a pattern drawing on this Purchase Order.")}</div>`
+			);
+		};
+
+		let timer = null;
+		$body.on("input", `.${D}-search`, function () {
+			clearTimeout(timer);
+			const v = this.value;
+			timer = setTimeout(() => {
+				ui.q = v.trim().toLowerCase();
+				data && draw();
+			}, 150);
+		});
+		$body.on("click", `.${D}-kpi`, function () {
+			ui.filter = ui.filter === this.dataset.f ? "all" : this.dataset.f;
+			data && draw();
+		});
+
+		dialog.show();
+		frappe.call({
+			method: `${this.METHOD_BASE}.get_po_pattern_availability`,
+			args: { purchase_order: po },
+			callback: (r) => {
+				data = r.message || { groups: [], totals: { castings: 0, covered: 0, pending: 0, no_pattern: 0 } };
+				draw();
+			},
+			error: () => $body.find(`.${D}-scroll`).html(`<div class="${D}-empty text-danger">${__("Could not load pattern availability")}</div>`),
+		});
+	},
+};

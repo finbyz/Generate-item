@@ -11,12 +11,39 @@ from generate_item.mould_set_management.pattern_set_utils import (
 	recalculate_pattern_set,
 )
 
+# Purchase Orders in these states cannot get a new Pattern Set Transfer (PT requirement 08-Dec-2026)
+BLOCKED_PO_STATUSES = ("Closed", "On Hold", "Completed")
+
+
+def _links(doctype, names):
+	return ", ".join(get_link_to_form(doctype, n) for n in names)
+
 
 class PatternSetTransfer(Document):
+	def _validate_links(self):
+		# An amended copy carries the cancelled Stock Entry / Component Change of the original, and Frappe
+		# refuses a link to a cancelled document before any hook runs. A draft never owns either of them:
+		# submit creates them and sets the links itself.
+		if self.docstatus == 0:
+			if self.get("stock_entry"):
+				self.stock_entry = None
+			if self.get("component_change"):
+				self.component_change = None
+		# Same for the Purchase Order: say what to do instead of Frappe's generic "cannot link cancelled document"
+		if self.docstatus < 2 and self.get("purchase_order") and frappe.db.get_value("Purchase Order", self.purchase_order, "docstatus") == 2:
+			frappe.throw(
+				_("Purchase Order {0} is cancelled. Clear the Purchase Order field or select the amended Purchase Order, then save again.").format(
+					frappe.bold(self.purchase_order)
+				),
+				title=_("Cancelled Purchase Order"),
+			)
+		super()._validate_links()
+
 	def validate(self):
 		self.validate_pattern_set()
 		self.set_transfer_type_and_suppliers()
 		self.validate_target_warehouse()
+		self.validate_purchase_order()
 		self.validate_items()
 		self.set_outward_address()
 		self.check_concurrent_drafts()
@@ -44,6 +71,10 @@ class PatternSetTransfer(Document):
 				self.transfer_type = "Supplier to Company"
 			else:
 				self.transfer_type = "Company to Company"
+
+		# Return always goes back to the company (the form only offers this one option)
+		if self.purpose == "Return":
+			self.transfer_type = "Supplier to Company"
 
 	def validate_pattern_set(self):
 		if not self.pattern_set:
@@ -196,6 +227,64 @@ class PatternSetTransfer(Document):
 				_("Target Warehouse {0} belongs to company {1}, but transfer company is {2}.").format(
 					self.target_warehouse, tgt_wh.company, self.company
 				)
+			)
+
+	def validate_purchase_order(self):
+		"""Optional link. One draft or submitted Pattern Set Transfer per Purchase Order + Pattern Set.
+		The Purchase Order and the transfer stay independent: cancelling one never cancels the other."""
+		if not self.purchase_order:
+			return
+
+		po = frappe.db.get_value(
+			"Purchase Order",
+			self.purchase_order,
+			["docstatus", "status", "supplier", "company"],
+			as_dict=True,
+		)
+		if not po:
+			frappe.throw(_("Purchase Order {0} does not exist.").format(self.purchase_order))
+		if po.docstatus != 1:
+			frappe.throw(_("Purchase Order {0} must be submitted.").format(frappe.bold(self.purchase_order)))
+		if po.status in BLOCKED_PO_STATUSES:
+			frappe.throw(
+				_("Purchase Order {0} is {1}. A Pattern Set Transfer cannot be made against it.").format(
+					frappe.bold(self.purchase_order), frappe.bold(_(po.status))
+				)
+			)
+		if po.company != self.company:
+			frappe.throw(
+				_("Purchase Order {0} belongs to company {1}, not {2}.").format(
+					frappe.bold(self.purchase_order), po.company, self.company
+				)
+			)
+		if po.supplier != self.target_supplier:
+			frappe.throw(
+				_("Purchase Order {0} is for supplier {1}, but the Target Warehouse belongs to supplier {2}.").format(
+					frappe.bold(self.purchase_order),
+					frappe.bold(po.supplier),
+					frappe.bold(self.target_supplier or _("(none)")),
+				)
+			)
+
+		filters = {"purchase_order": self.purchase_order, "pattern_set": self.pattern_set, "docstatus": ["<", 2]}
+		if not self.is_new():
+			filters["name"] = ["!=", self.name]
+		others = frappe.get_all("Pattern Set Transfer", filters=filters, fields=["name", "docstatus"])
+		drafts = [d.name for d in others if d.docstatus == 0]
+		submitted = [d.name for d in others if d.docstatus == 1]
+		if drafts:
+			frappe.throw(
+				_("A draft Pattern Set Transfer {0} already exists for Purchase Order {1} and Pattern Set {2}. Please submit the existing entry instead of creating a new one.").format(
+					_links("Pattern Set Transfer", drafts), frappe.bold(self.purchase_order), frappe.bold(self.pattern_set)
+				),
+				title=_("Pattern Set Transfer already exists"),
+			)
+		if submitted:
+			frappe.throw(
+				_("Pattern Set {0} has already been transferred for Purchase Order {1} by Pattern Set Transfer {2}.").format(
+					frappe.bold(self.pattern_set), frappe.bold(self.purchase_order), _links("Pattern Set Transfer", submitted)
+				),
+				title=_("Pattern Set Transfer already exists"),
 			)
 
 	def validate_items(self):

@@ -217,7 +217,11 @@ doc_events = {
         "before_insert": "generate_item.utils.purchase_order.before_insert",
         "validate": ["generate_item.utils.purchase_order.validate", "generate_item.utils.po_approval.validate"],
         "before_save": "generate_item.utils.purchase_order.before_save",
-        "on_submit": "generate_item.utils.purchase_order.on_submit",
+        "on_submit": [
+            "generate_item.utils.purchase_order.on_submit",
+            # PT 08-Dec-2026: draft Pattern Set Transfer when the pattern set is not at the PO supplier
+            "generate_item.mould_set_management.po_pattern_set_transfer.create_pending_transfers_for_po",
+        ],
         "on_cancel": "generate_item.utils.purchase_order.on_cancel"
     },
     # "Address":{
@@ -501,6 +505,9 @@ has_permission = {
 # exempt linked doctypes from being automatically cancelled
 #
 # auto_cancel_exempted_doctypes = ["Auto Repeat"]
+# Pattern Set Transfer is never cancelled together with a linked document (for example its Purchase Order):
+# the two are independent transactions (PT 08-Dec-2026).
+auto_cancel_exempted_doctypes = ["Pattern Set Transfer"]
 
 # Ignore links to specified DocTypes when deleting documents
 # -----------------------------------------------------------
