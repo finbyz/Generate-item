@@ -35,10 +35,19 @@ def execute():
 	if frappe.db.exists("Custom Field", "Stock Entry-custom_pattern_movement"):
 		frappe.delete_doc("Custom Field", "Stock Entry-custom_pattern_movement", force=1, ignore_permissions=True)
 
-	# 2. Draft and cancelled records
+	# 2. Draft and cancelled records.
+	# Deleted straight from the database, not with frappe.delete_doc(): by now the app no longer has the
+	# Pattern Movement code, so loading the document class fails with "Module import failed".
 	if frappe.db.exists("DocType", "Pattern Movement") and frappe.db.table_exists("Pattern Movement"):
-		for name in frappe.get_all("Pattern Movement", pluck="name"):
-			frappe.delete_doc("Pattern Movement", name, force=1, ignore_permissions=True, delete_permanently=True)
+		names = frappe.get_all("Pattern Movement", pluck="name")
+		if names:
+			for child in ("Pattern Movement Item",):
+				if frappe.db.table_exists(child):
+					frappe.db.delete(child, {"parent": ["in", names]})
+			frappe.db.delete("Pattern Movement", {"name": ["in", names]})
+			frappe.db.delete("Version", {"ref_doctype": "Pattern Movement", "docname": ["in", names]})
+			frappe.db.delete("Comment", {"reference_doctype": "Pattern Movement", "reference_name": ["in", names]})
+			frappe.db.delete("DocShare", {"share_doctype": "Pattern Movement", "share_name": ["in", names]})
 
 	# 3. Report and print formats
 	for doctype, name in (
