@@ -39,6 +39,9 @@ frappe.ui.form.on("Pattern Set", {
 		load_pattern_set_attribute_options(frm);
 		frm.trigger("render_panels");
 
+		// Same as Item: the Disabled checkbox shows only after the Pattern Set is saved
+		frm.toggle_display("disabled", !frm.is_new());
+
 		if (frm.doc.docstatus === 1) {
 			// Buttons per Section 9.3
 			frm.add_custom_button(__("Change Components"), function () {
@@ -176,6 +179,8 @@ function fetch_item_and_drawing_info(cdt, cdn, item_code) {
 			"custom_drawing_rev_no",
 			"custom_pattern_drawing_no",
 			"custom_pattern_drawing_rev_no",
+			"custom_purchase_specification_no",
+			"custom_purchase_specification_rev_no",
 		],
 		function (r) {
 			if (r) {
@@ -187,6 +192,8 @@ function fetch_item_and_drawing_info(cdt, cdn, item_code) {
 				frappe.model.set_value(cdt, cdn, "drawing_rev_no", r.custom_drawing_rev_no || "");
 				frappe.model.set_value(cdt, cdn, "pattern_drawing_no", r.custom_pattern_drawing_no || "");
 				frappe.model.set_value(cdt, cdn, "pattern_drawing_rev_no", r.custom_pattern_drawing_rev_no || "");
+				frappe.model.set_value(cdt, cdn, "purchase_specification_no", r.custom_purchase_specification_no || "");
+				frappe.model.set_value(cdt, cdn, "purchase_specification_rev_no", r.custom_purchase_specification_rev_no || "");
 			}
 		}
 	);

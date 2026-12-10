@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
 from generate_item.mould_set_management.pattern_set_utils import (
 	get_other_pattern_sets_for_serial,
 	get_pattern_set_slots_and_serials,
@@ -54,10 +54,17 @@ class PatternSet(Document):
 			self.transfer_history = render_transfer_history_html(self.name)
 
 	def sync_disabled_flags(self):
-		if self.disabled and not self.disable:
-			self.disable = self.disabled
-		elif self.disable and not self.disabled:
-			self.disabled = self.disable
+		"""Keep the legacy "disable" flag equal to "disabled".
+
+		The user works with "disabled". The old code copied "disable" back into "disabled" whenever
+		"disabled" was empty, so un-ticking Disabled was undone on every save and a disabled set could
+		never be enabled again. Now "disabled" always wins, unless only the legacy flag was changed.
+		"""
+		before = None if self.is_new() else self.get_doc_before_save()
+		if before and cint(self.disabled) == cint(before.disabled) and cint(self.disable) != cint(before.disable):
+			self.disabled = cint(self.disable)
+		else:
+			self.disable = cint(self.disabled)
 
 	def set_pattern_set_name(self):
 		valve_type = (getattr(self, "type_of_valve", None) or "").strip()
