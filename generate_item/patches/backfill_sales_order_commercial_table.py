@@ -38,10 +38,23 @@ FIELD_TO_LABEL = [
 
 
 def execute():
+	# Patches run before migrate syncs fixtures, and the `commercial` field on Sales Order comes
+	# from the fixtures. Sync them here first, otherwise this patch would find no field, do nothing
+	# and still be logged as done.
+	frappe.reload_doc("generate_item", "doctype", "commercial")
+	if not frappe.get_meta("Sales Order").has_field("commercial"):
+		from frappe.utils.fixtures import sync_fixtures
+
+		sync_fixtures("generate_item")
+		frappe.clear_cache(doctype="Sales Order")
+
 	meta = frappe.get_meta("Sales Order")
+	if not meta.has_field("commercial"):
+		frappe.throw("Sales Order has no `commercial` table field, so the Commercial table cannot be backfilled.")
+
 	mapping = [(f, l) for f, l in FIELD_TO_LABEL if meta.has_field(f)]
-	if not mapping or not meta.has_field("commercial"):
-		return
+	if not mapping:
+		frappe.throw("None of the old Commercial T&C fields exist on Sales Order.")
 
 	fieldnames = [f for f, _ in mapping]
 	orders = frappe.get_all("Sales Order", fields=["name", "owner", *fieldnames], limit_page_length=0)
