@@ -2879,3 +2879,42 @@ function clearance_sync_rows(frm) {
     });
     if (changed) { frm.refresh_field("doc_clearance"); if (!frm.is_new()) frm.dirty(); }
 }
+
+// Follow-up contacts after approval: the workflow keeps an approved order read-only for Sales,
+// so Sales updates the contacts through this button.
+frappe.ui.form.on("Sales Order", {
+    refresh(frm) {
+        const is_sales = ["Sales User", "Sales Manager", "System Manager"].some((r) => frappe.user.has_role(r));
+        if (frm.doc.docstatus !== 1 || !is_sales) return;
+        frm.add_custom_button(__("Update Follow-up Contacts"), () => {
+            const d = new frappe.ui.Dialog({
+                title: __("Update Follow-up Contacts"),
+                size: "extra-large",
+                fields: [{
+                    fieldname: "contacts", fieldtype: "Table", label: __("Follow-up Responsible Persons"),
+                    cannot_add_rows: false, in_place_edit: true,
+                    data: (frm.doc.follow_up_contacts || []).map((r) => ({
+                        transaction_type: r.transaction_type, person_name: r.person_name,
+                        contact_no: r.contact_no, email_address: r.email_address,
+                    })),
+                    fields: [
+                        { fieldname: "transaction_type", label: __("Transaction Type"), fieldtype: "Select", in_list_view: 1, reqd: 1,
+                          options: "\nPBG / ABG\nDrawing Approval\nQAP Approval\nMRB Document\nPayment" },
+                        { fieldname: "person_name", label: __("Person Name"), fieldtype: "Data", in_list_view: 1, reqd: 1 },
+                        { fieldname: "contact_no", label: __("Contact No"), fieldtype: "Data", in_list_view: 1 },
+                        { fieldname: "email_address", label: __("Email Address"), fieldtype: "Data", options: "Email", in_list_view: 1 },
+                    ],
+                }],
+                primary_action_label: __("Update"),
+                primary_action(values) {
+                    frappe.call({
+                        method: "generate_item.utils.follow_up_contacts.update_follow_up_contacts",
+                        args: { sales_order: frm.doc.name, contacts: values.contacts || [] }, freeze: true,
+                        callback() { d.hide(); frm.reload_doc(); frappe.show_alert({ message: __("Follow-up contacts updated"), indicator: "green" }); },
+                    });
+                },
+            });
+            d.show();
+        });
+    }
+});
