@@ -2654,3 +2654,123 @@ frappe.ui.form.on('Sales Order', {
         }
     }
 });
+
+// ---------------------------------------------------------------------------
+// Commercial tab: fixed label/value table (child doctype "Commercial").
+// Label = read-only Select, Value = optional. Rows are auto-added and cannot be
+// added or deleted by the user. Every row is a plain Data value, and every row
+// is always shown. The old individual fields are left untouched.
+// ---------------------------------------------------------------------------
+const COMMERCIAL_LABELS = [
+    "Price Basis", "Validity", "Transit Insurance", "TPI Agency Charges",
+    "Legal Requirement", "Bank Charges", "Packing and Forwarding",
+    "Painting Specification", "Drawing Approval-QAP", "API Monogram", "E-Way Bill",
+    "MRB Documents Required", "Retention Percentage", "Mode of Dispatch", "Freight Charges", "Delivery",
+    "Inspection", "Test Certificate", "Liquidate Damage", "Packing Type", "QSL No.",
+    "Manufacturing Clearance", "CE Marking", "Repeat Order Ref."
+];
+// Payment Terms and Bank Guaranty stay as normal Sales Order fields, not in this table.
+const COMMERCIAL_EXCLUDED = ["Payment Terms", "Bank Guaranty"];
+
+function commercial_inject_style() {
+    if (document.getElementById("commercial-grid-style")) return;
+    const style = document.createElement("style");
+    style.id = "commercial-grid-style";
+    // visibility (not display) for the checkbox keeps the column widths, so labels are not clipped.
+    style.textContent = `
+        [data-fieldname="commercial"] .grid-footer,
+        [data-fieldname="commercial"] .grid-add-row,
+        [data-fieldname="commercial"] .grid-remove-rows,
+        [data-fieldname="commercial"] .grid-remove-all-rows { display: none !important; }
+        [data-fieldname="commercial"] .grid-row-check,
+        [data-fieldname="commercial"] .grid-heading-row .row-check { visibility: hidden; pointer-events: none; }
+    `;
+    document.head.appendChild(style);
+}
+
+function commercial_sync_rows(frm) {
+    if (frm.doc.docstatus !== 0) return false;
+    let rows = (frm.doc.commercial || []).slice();
+    let changed = false;
+
+    // Remove rows of excluded labels (left over from earlier drafts).
+    const stale = rows.filter((r) => COMMERCIAL_EXCLUDED.includes(r.label));
+    if (stale.length) {
+        stale.forEach((r) => { if (locals[r.doctype]) delete locals[r.doctype][r.name]; });
+        rows = rows.filter((r) => !COMMERCIAL_EXCLUDED.includes(r.label));
+        changed = true;
+    }
+    frm.doc.commercial = rows;
+
+    // Add any missing rows.
+    COMMERCIAL_LABELS.forEach((label) => {
+        if (!(frm.doc.commercial || []).find((r) => r.label === label)) {
+            frm.add_child("commercial", { label: label });
+            changed = true;
+        }
+    });
+
+    // Keep the order of COMMERCIAL_LABELS and renumber.
+    const order = (r) => {
+        const i = COMMERCIAL_LABELS.indexOf(r.label);
+        return i === -1 ? 999 : i;
+    };
+    frm.doc.commercial = (frm.doc.commercial || []).slice().sort((a, b) => order(a) - order(b));
+    frm.doc.commercial.forEach((r, i) => { r.idx = i + 1; });
+
+    if (changed) {
+        frm.refresh_field("commercial");
+        if (!frm.is_new()) frm.dirty();
+    }
+    return changed;
+}
+
+function commercial_refresh_ui(frm) {
+    commercial_inject_style();
+    const grid = frm.fields_dict.commercial && frm.fields_dict.commercial.grid;
+    if (grid) {
+        grid.cannot_add_rows = true;
+        grid.cannot_delete_rows = true;
+    }
+    frm.set_df_property("commercial", "cannot_add_rows", 1);
+    frm.set_df_property("commercial", "cannot_delete_rows", 1);
+}
+
+frappe.ui.form.on("Sales Order", {
+    onload(frm) {
+        commercial_sync_rows(frm);
+    },
+    refresh(frm) {
+        commercial_sync_rows(frm);
+        commercial_refresh_ui(frm);
+        // The grid may finish rendering after refresh, so apply once more.
+        setTimeout(() => commercial_refresh_ui(frm), 300);
+    },
+    validate(frm) {
+        (frm.doc.commercial || []).forEach((row) => {
+            if (row.label === "Retention Percentage") {
+                const v = String(row.value || "").trim();
+                if (v && (!/^\d+(\.\d+)?$/.test(v) || parseFloat(v) > 100)) {
+                    frappe.throw(__("Retention Percentage must be a number between 0 and 100 without the % sign."));
+                }
+            }
+        });
+    }
+});
+
+frappe.ui.form.on("Commercial", {
+    value(frm, cdt, cdn) {
+        const row = locals[cdt][cdn];
+        if (row && row.label === "Retention Percentage") {
+            // Same rule as the old Retention Percentage field: numbers only, no % sign.
+            const raw = String(row.value || "");
+            if (raw) {
+                const cleaned = raw.replace(/[^0-9.]/g, "").replace(/^(\d*\.\d*)\..*$/, "$1");
+                if (cleaned !== raw.trim()) {
+                    frappe.show_alert({ message: __("Retention Percentage: enter only a number (no % sign)."), indicator: "orange" });
+                    frappe.model.set_value(cdt, cdn, "value", cleaned);
+                }
+            }
+        }
+    }
+});
