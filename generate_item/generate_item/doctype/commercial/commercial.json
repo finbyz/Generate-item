@@ -17,7 +17,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Label",
-   "options": "Price Basis\nValidity\nTransit Insurance\nTPI Agency Charges\nLegal Requirement\nBank Charges\nPacking and Forwarding\nPainting Specification\nDrawing Approval-QAP\nAPI Monogram\nE-Way Bill\nMRB Documents Required\nMode of Dispatch\nFreight Charges\nDelivery\nInspection\nTest Certificate\nLiquidate Damage\nPacking Type\nQSL No.\nManufacturing Clearance\nCE Marking\nRepeat Order Ref.\nRetention Percentage",
+   "options": "Price Basis\nValidity\nTransit Insurance\nTPI Agency Charges\nLegal Requirement\nBank Charges\nPacking and Forwarding\nPainting Specification\nDrawing Approval-QAP\nAPI Monogram\nE-Way Bill\nMRB Documents Required\nMode of Dispatch\nFreight Charges\nDelivery\nInspection\nTest Certificate\nLiquidate Damage\nPacking Type\nQSL No.\nManufacturing Clearance\nCE Marking\nRepeat Order Ref.\nRetention Percentage\nABG Required\nABG Percentage\nPBG Required\nPBG Percentage",
    "read_only": 1
   },
   {

@@ -1,0 +1,97 @@
+{
+ "actions": [],
+ "creation": "2026-12-15 18:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "doc_type",
+  "approval_required",
+  "cdd_basis",
+  "document_status",
+  "approved_on",
+  "cdd_at_approval",
+  "clearance"
+ ],
+ "fields": [
+  {
+   "fieldname": "doc_type",
+   "fieldtype": "Select",
+   "label": "Document",
+   "allow_on_submit": 0,
+   "options": "GAD\nQAP",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "approval_required",
+   "fieldtype": "Select",
+   "label": "Customer Approval Required",
+   "allow_on_submit": 0,
+   "options": "No\nYes",
+   "default": "No",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "cdd_basis",
+   "fieldtype": "Select",
+   "label": "CDD Basis",
+   "allow_on_submit": 0,
+   "options": "\nCDD cannot change\nCDD starts from document approval",
+   "depends_on": "eval:doc.approval_required=='Yes'",
+   "mandatory_depends_on": "eval:doc.approval_required=='Yes'",
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "document_status",
+   "fieldtype": "Select",
+   "label": "Document Status",
+   "allow_on_submit": 1,
+   "options": "\nPending\nSubmitted\nCommented\nApproved",
+   "depends_on": "eval:doc.approval_required=='Yes'",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Date",
+   "label": "Approved On",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "depends_on": "eval:doc.approval_required=='Yes'"
+  },
+  {
+   "fieldname": "cdd_at_approval",
+   "fieldtype": "Date",
+   "label": "CDD When Document Approved",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "depends_on": "eval:doc.approval_required=='Yes'",
+   "description": "Delivery Date (CDD) before the document approval. Sales must change it afterwards."
+  },
+  {
+   "fieldname": "clearance",
+   "fieldtype": "Data",
+   "label": "Manufacturing Clearance",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 3
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-15 18:00:00",
+ "modified_by": "Administrator",
+ "module": "Generate Item",
+ "name": "SO Document Clearance",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

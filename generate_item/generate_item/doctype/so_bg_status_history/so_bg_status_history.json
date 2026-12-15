@@ -1,0 +1,75 @@
+{
+ "actions": [],
+ "creation": "2026-12-15 17:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "bg_type",
+  "bg_status",
+  "valid_till",
+  "changed_on",
+  "changed_by"
+ ],
+ "fields": [
+  {
+   "fieldname": "bg_type",
+   "fieldtype": "Select",
+   "label": "BG Type",
+   "allow_on_submit": 1,
+   "options": "ABG\nPBG",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "bg_status",
+   "fieldtype": "Data",
+   "label": "BG Status",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "valid_till",
+   "fieldtype": "Date",
+   "label": "BG Valid Till",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "changed_on",
+   "fieldtype": "Datetime",
+   "label": "Changed On",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "changed_by",
+   "fieldtype": "Link",
+   "label": "Changed By",
+   "allow_on_submit": 1,
+   "options": "User",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-15 17:00:00",
+ "modified_by": "Administrator",
+ "module": "Generate Item",
+ "name": "SO BG Status History",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

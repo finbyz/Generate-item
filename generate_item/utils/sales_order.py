@@ -70,6 +70,11 @@ def validate(doc, method):
     # validate_duplicate_so(doc, method)
     check_warranty(doc)
     validate_retention_percentage(doc)
+    validate_bank_guarantee_terms(doc)
+    from generate_item.utils.bank_guarantee import sync_bank_guarantee
+    sync_bank_guarantee(doc)
+    from generate_item.utils.manufacturing_clearance import validate_clearance
+    validate_clearance(doc)
 
 
 def validate_retention_percentage(doc):
@@ -90,6 +95,50 @@ def validate_retention_percentage(doc):
             frappe._("Retention Percentage must be a number between 0 and 100 without the % sign, for example 5."),
             title=frappe._("Invalid Retention Percentage"),
         )
+
+# ABG / PBG commercial terms: (Required row label, Percentage row label) in the Commercial table.
+BG_TERMS = (
+    ("ABG Required", "ABG Percentage", "ABG"),
+    ("PBG Required", "PBG Percentage", "PBG"),
+)
+
+
+def validate_bank_guarantee_terms(doc):
+    """ABG / PBG rows of the Commercial table.
+    Required must be Yes or No. When Yes, the percentage is mandatory (more than 0, up to 100,
+    plain number). When No or blank, the percentage must be blank. Step 3 (Bank Guarantee table)
+    and the BG alerts read these values."""
+    import re
+    rows = {r.label: r for r in (doc.get("commercial") or []) if r.label}
+    for req_label, pct_label, short in BG_TERMS:
+        req_row, pct_row = rows.get(req_label), rows.get(pct_label)
+        req = str(req_row.value or "").strip() if req_row else ""
+        pct = str(pct_row.value or "").strip() if pct_row else ""
+        if req and req.lower() not in ("yes", "no"):
+            frappe.throw(frappe._("{0} must be Yes or No.").format(req_label), title=frappe._("Invalid {0} Term").format(short))
+        if req:
+            req_row.value = "Yes" if req.lower() == "yes" else "No"
+        if req.lower() == "yes":
+            if not re.fullmatch(r"\d+(\.\d+)?", pct) or not (0 < float(pct) <= 100):
+                frappe.throw(
+                    frappe._("{0} is required when {1} is Yes. Enter a number above 0 and up to 100 without the % sign, for example 10.").format(pct_label, req_label),
+                    title=frappe._("{0} Percentage Required").format(short),
+                )
+        elif pct:
+            frappe.throw(
+                frappe._("{0} must be blank unless {1} is Yes.").format(pct_label, req_label),
+                title=frappe._("{0} Percentage Not Allowed").format(short),
+            )
+
+
+def before_update_after_submit(doc, method=None):
+    """Frappe does not run `validate` when an approved Sales Order is edited, so the rules that must also
+    hold after approval run here: Bank Guarantee (Finance-only changes, status history) and GAD / QAP clearance."""
+    from generate_item.utils.bank_guarantee import sync_bank_guarantee
+    from generate_item.utils.manufacturing_clearance import validate_clearance
+    sync_bank_guarantee(doc)
+    validate_clearance(doc)
+
 
 def on_update(doc, method):
     for i in doc.items:

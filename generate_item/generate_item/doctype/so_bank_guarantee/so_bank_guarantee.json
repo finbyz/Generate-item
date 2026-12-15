@@ -1,0 +1,116 @@
+{
+ "actions": [],
+ "creation": "2026-12-15 17:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "bg_type",
+  "bg_percentage",
+  "bg_amount",
+  "bg_status",
+  "bg_valid_till",
+  "below_threshold",
+  "payment_received",
+  "payment_received_on",
+  "start_notified_on",
+  "last_reminder_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "bg_type",
+   "fieldtype": "Select",
+   "label": "BG Type",
+   "allow_on_submit": 1,
+   "options": "ABG\nPBG",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "bg_percentage",
+   "fieldtype": "Float",
+   "label": "BG Percentage",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1,
+   "precision": "2"
+  },
+  {
+   "fieldname": "bg_amount",
+   "fieldtype": "Currency",
+   "label": "BG Amount",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "bg_status",
+   "fieldtype": "Select",
+   "label": "BG Status",
+   "allow_on_submit": 1,
+   "options": "\nForm Pending\nForm Send\nBG Approved",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "bg_valid_till",
+   "fieldtype": "Date",
+   "label": "BG Valid Till",
+   "allow_on_submit": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "below_threshold",
+   "fieldtype": "Check",
+   "label": "BG Not Required (below 25,000)",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "payment_received",
+   "fieldtype": "Check",
+   "label": "Payment Received",
+   "allow_on_submit": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_received_on",
+   "fieldtype": "Date",
+   "label": "Payment Received On",
+   "allow_on_submit": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "start_notified_on",
+   "fieldtype": "Datetime",
+   "label": "Process Start Mail Sent On",
+   "allow_on_submit": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_reminder_on",
+   "fieldtype": "Datetime",
+   "label": "Last Reminder Sent On",
+   "allow_on_submit": 1,
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-15 17:00:00",
+ "modified_by": "Administrator",
+ "module": "Generate Item",
+ "name": "SO Bank Guarantee",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

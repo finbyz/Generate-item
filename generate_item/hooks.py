@@ -273,7 +273,7 @@ doc_events = {
         "after_insert": "generate_item.utils.crm_notes.on_sales_order_insert",
         "validate": "generate_item.utils.sales_order.validate",
         "before_validate":"generate_item.utils.sales_order.before_validate",
-        "on_submit": "generate_item.generate_item.doctype.crm_notes.crm_notes.submit_draft_crm_notes",
+        "on_submit": ["generate_item.generate_item.doctype.crm_notes.crm_notes.submit_draft_crm_notes", "generate_item.utils.bank_guarantee_alerts.on_submit_notify"],
         # "on_cancel": "generate_item.generate_item.doctype.serial_number.serial_number.on_cancel_sales_order",
          "on_cancel": [
         "generate_item.generate_item.doctype.serial_number.serial_number.on_cancel_sales_order",
@@ -281,6 +281,7 @@ doc_events = {
     ],
         "before_cancel": "generate_item.generate_item.doctype.serial_number.serial_number.before_cancel_sales_order",
          "on_update_after_submit": "generate_item.generate_item.doctype.serial_number.serial_number.on_update_sales_order",
+        "before_update_after_submit": "generate_item.utils.sales_order.before_update_after_submit",
     },
         #     "before_save": "generate_item.utils.sales_order.before_save",
         # "validate": "generate_item.utils.sales_order.validate",
@@ -423,6 +424,8 @@ scheduler_events = {
 	"daily": [
 		"generate_item.scheduler_events.daily_material_request_update.update_material_request_with_production_plan",
         "generate_item.scheduler_events.auto_linking_pp_with_mr.auto_link_production_plan",
+		"generate_item.utils.bank_guarantee_alerts.run_daily",
+		"generate_item.utils.so_approval_delay_alerts.run_daily",
 		"generate_item.utils.report_email_scheduler.execute_weekly_report_email_scheduler"
 	],
 	"hourly": [

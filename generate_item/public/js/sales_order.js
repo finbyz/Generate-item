@@ -2665,7 +2665,8 @@ const COMMERCIAL_LABELS = [
     "Price Basis", "Validity", "Transit Insurance", "TPI Agency Charges",
     "Legal Requirement", "Bank Charges", "Packing and Forwarding",
     "Painting Specification", "Drawing Approval-QAP", "API Monogram", "E-Way Bill",
-    "MRB Documents Required", "Retention Percentage", "Mode of Dispatch", "Freight Charges", "Delivery",
+    "MRB Documents Required", "Retention Percentage",
+    "ABG Required", "ABG Percentage", "PBG Required", "PBG Percentage", "Mode of Dispatch", "Freight Charges", "Delivery",
     "Inspection", "Test Certificate", "Liquidate Damage", "Packing Type", "QSL No.",
     "Manufacturing Clearance", "CE Marking", "Repeat Order Ref."
 ];
@@ -2761,6 +2762,26 @@ frappe.ui.form.on("Sales Order", {
 frappe.ui.form.on("Commercial", {
     value(frm, cdt, cdn) {
         const row = locals[cdt][cdn];
+        if (row && ["ABG Required", "PBG Required"].includes(row.label)) {
+            // Bank guarantee Required rows take Yes or No only.
+            const v = String(row.value || "").trim().toLowerCase();
+            if (v && v !== "yes" && v !== "no") {
+                frappe.show_alert({ message: __("{0}: enter Yes or No.", [row.label]), indicator: "orange" });
+                frappe.model.set_value(cdt, cdn, "value", "");
+            } else if (v) {
+                const norm = v === "yes" ? "Yes" : "No";
+                if (row.value !== norm) frappe.model.set_value(cdt, cdn, "value", norm);
+            }
+        }
+        if (row && ["ABG Percentage", "PBG Percentage"].includes(row.label)) {
+            // Same rule as Retention Percentage: numbers only, no % sign.
+            const raw = String(row.value || "");
+            const cleaned = raw.replace(/[^0-9.]/g, "").replace(/^(\d*\.\d*)\..*$/, "$1");
+            if (raw && cleaned !== raw.trim()) {
+                frappe.show_alert({ message: __("{0}: enter only a number (no % sign).", [row.label]), indicator: "orange" });
+                frappe.model.set_value(cdt, cdn, "value", cleaned);
+            }
+        }
         if (row && row.label === "Retention Percentage") {
             // Same rule as the old Retention Percentage field: numbers only, no % sign.
             const raw = String(row.value || "");
@@ -2774,3 +2795,87 @@ frappe.ui.form.on("Commercial", {
         }
     }
 });
+
+// Bank Guarantee tables: rows are created by the system from the ABG / PBG commercial terms.
+frappe.ui.form.on("Sales Order", {
+    refresh(frm) {
+        ["bank_guarantee", "bg_status_history"].forEach((fn) => {
+            const grid = frm.fields_dict[fn] && frm.fields_dict[fn].grid;
+            if (grid) { grid.cannot_add_rows = true; grid.cannot_delete_rows = true; }
+        });
+    }
+});
+
+// Finance updates the Bank Guarantee through a button, because Finance has no write permission on Sales Order.
+frappe.ui.form.on("Sales Order", {
+    refresh(frm) {
+        const grid = frm.fields_dict.bank_guarantee && frm.fields_dict.bank_guarantee.grid;
+        if (grid) {
+            grid.update_docfield_property("bg_status", "read_only", 1);
+            grid.update_docfield_property("bg_valid_till", "read_only", 1);
+        }
+        const rows = frm.doc.bank_guarantee || [];
+        const is_finance = ["Accounts User", "Accounts Manager", "System Manager"].some((r) => frappe.user.has_role(r));
+        if (frm.doc.docstatus !== 1 || !rows.length || !is_finance) return;
+        frm.add_custom_button(__("Update Bank Guarantee"), () => {
+            const by_type = {};
+            rows.forEach((r) => { by_type[r.bg_type] = r; });
+            const fill = (d) => {
+                const r = by_type[d.get_value("bg_type")];
+                if (!r) return;
+                d.set_value("bg_status", r.below_threshold ? "" : (r.bg_status || "Form Pending"));
+                d.set_value("bg_valid_till", r.bg_valid_till || "");
+                d.set_value("payment_received", r.payment_received ? 1 : 0);
+                d.set_value("below", r.below_threshold ? 1 : 0);
+            };
+            const d = new frappe.ui.Dialog({
+                title: __("Update Bank Guarantee"),
+                fields: [
+                    { fieldname: "bg_type", label: __("BG Type"), fieldtype: "Select", options: Object.keys(by_type).join("\n"),
+                      default: rows[0].bg_type, reqd: 1, change() { fill(d); } },
+                    { fieldname: "below", fieldtype: "Check", hidden: 1 },
+                    { fieldname: "below_note", fieldtype: "HTML", depends_on: "eval:doc.below",
+                      options: "<p class='text-muted'>" + __("BG amount is below 25,000. The BG process is not carried out; only Payment Received can be updated.") + "</p>" },
+                    { fieldname: "bg_status", label: __("BG Status"), fieldtype: "Select", options: "\nForm Pending\nForm Send\nBG Approved", depends_on: "eval:!doc.below" },
+                    { fieldname: "bg_valid_till", label: __("BG Valid Till"), fieldtype: "Date", depends_on: "eval:!doc.below" },
+                    { fieldname: "payment_received", label: __("Payment Received"), fieldtype: "Check" },
+                ],
+                primary_action_label: __("Update"),
+                primary_action(values) {
+                    const args = { sales_order: frm.doc.name, bg_type: values.bg_type, payment_received: values.payment_received ? 1 : 0 };
+                    if (!values.below) {
+                        if (!values.bg_status) { frappe.msgprint(__("Select BG Status.")); return; }
+                        Object.assign(args, { bg_status: values.bg_status, bg_valid_till: values.bg_valid_till });
+                    }
+                    frappe.call({
+                        method: "generate_item.utils.bank_guarantee.update_bank_guarantee", args, freeze: true,
+                        callback() { d.hide(); frm.reload_doc(); },
+                    });
+                },
+            });
+            d.show();
+            fill(d);
+        }, __("Bank Guarantee"));
+    }
+});
+
+// Manufacturing clearance: fixed GAD and QAP rows, added on a draft, cannot be added or deleted.
+frappe.ui.form.on("Sales Order", {
+    onload(frm) { clearance_sync_rows(frm); },
+    refresh(frm) {
+        clearance_sync_rows(frm);
+        const grid = frm.fields_dict.doc_clearance && frm.fields_dict.doc_clearance.grid;
+        if (grid) { grid.cannot_add_rows = true; grid.cannot_delete_rows = true; }
+    }
+});
+function clearance_sync_rows(frm) {
+    if (frm.doc.docstatus !== 0) return;
+    let changed = false;
+    ["GAD", "QAP"].forEach((t) => {
+        if (!(frm.doc.doc_clearance || []).find((r) => r.doc_type === t)) {
+            frm.add_child("doc_clearance", { doc_type: t, approval_required: "No" });
+            changed = true;
+        }
+    });
+    if (changed) { frm.refresh_field("doc_clearance"); if (!frm.is_new()) frm.dirty(); }
+}
