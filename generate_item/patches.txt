@@ -11,3 +11,4 @@ generate_item.patches.po_approval_setup
 generate_item.patches.remove_pattern_movement
 generate_item.patches.backfill_sales_order_commercial_table
 generate_item.patches.backfill_sales_order_commercial_table #2
+generate_item.patches.recalculate_so_item_work_order_qty
