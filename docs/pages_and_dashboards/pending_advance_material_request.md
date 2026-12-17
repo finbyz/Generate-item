@@ -165,3 +165,39 @@ No fresh server query is performed during export.
 | Production Plan | `name`, `creation`, `docstatus` |
 | Production Plan Item | `parent`, `custom_batch_no` |
 
+## Weekly email: Advance MR items without batch
+
+A separate weekly job emails the Advance Material Request items that have **no Batch Number**. Such items cannot be auto linked or linked from this page, so the mail asks planning to add the batch.
+
+| Property | Value |
+| --- | --- |
+| Job | `generate_item.scheduler_events.advance_mr_without_batch_weekly.process_advance_mr_without_batch` (weekly, `hooks.py`) |
+| Items listed | Material Requests with Advance MR ticked, not Cancelled, not Stopped, with an item row where Batch No Ref is empty |
+| Email | One consolidated email: summary plus a table of Sr No, Material Request, Transaction Date, Item Code, Qty |
+| If nothing is missing | No email is sent |
+
+### Who receives it (Report Email Master)
+
+Recipients are not in the code. They come from **Report Email Master** (Generate Item > Report Email Master):
+
+1. Create a **Group** record: a Group Name, the To users in Receipts (at least one), and optional CC users.
+2. Create a **Master** record: Type = Master, Source = Dashboard, Page Name = `pending-advance-mate` (the document is named `Dashboard-pending-advance-mate`). Add at least one Group in its Email Group table.
+3. To change recipients later, edit the Group record. No deploy is needed.
+
+Rules: disabled users and users without an email address are skipped. An address that is in both To and CC stays in To only. Group branches are not used, everyone gets the same email.
+
+The old Email Group "Advance MR Without Batch Alert" is no longer read.
+
+### When it does not send
+
+| Situation | Result |
+| --- | --- |
+| No Master for `pending-advance-mate` | Error Log "Advance MR Weekly Report: no recipients" |
+| Master has no valid To user | Same Error Log, with the reason |
+| Sending fails | Error Log "Advance MR Weekly Report Error" |
+
+Delivery also needs the scheduler running, a default outgoing Email Account enabled, and `mute_emails` off.
+
+## Change log
+
+- 2026-12-17: Weekly "items without batch" email now takes its recipients from Report Email Master instead of the Email Group "Advance MR Without Batch Alert"; CC supported; missing recipients are written to the Error Log.
