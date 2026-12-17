@@ -9,3 +9,4 @@ generate_item.patches.create_pattern_set_transfer_stock_entry_type
 generate_item.patches.backfill_bom_tat_history
 generate_item.patches.po_approval_setup
 generate_item.patches.remove_pattern_movement
+generate_item.patches.recalculate_so_item_work_order_qty
