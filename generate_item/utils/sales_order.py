@@ -70,6 +70,7 @@ def validate(doc, method):
     # validate_duplicate_so(doc, method)
     check_warranty(doc)
     validate_retention_percentage(doc)
+    validate_commercial_values(doc)
     validate_bank_guarantee_terms(doc)
     from generate_item.utils.bank_guarantee import sync_bank_guarantee
     sync_bank_guarantee(doc)
@@ -82,12 +83,7 @@ def validate_retention_percentage(doc):
     SO Approval TAT multiplies the net total by this value."""
     value = str(doc.get("retention_percentage") or "").strip()
     if not value:
-        # mandatory_depends_on is enforced only in the browser, so enforce it here too
-        if doc.get("mrb_documents_required") == "Yes":
-            frappe.throw(
-                frappe._("Retention Percentage is mandatory when MRB Documents Required is Yes."),
-                title=frappe._("Retention Percentage Required"),
-            )
+        # Not mandatory: the Commercial T&C fields may be left blank
         return
     import re
     if not re.fullmatch(r"\d+(\.\d+)?", value) or float(value) > 100:
@@ -95,6 +91,28 @@ def validate_retention_percentage(doc):
             frappe._("Retention Percentage must be a number between 0 and 100 without the % sign, for example 5."),
             title=frappe._("Invalid Retention Percentage"),
         )
+
+# Commercial table rows whose value depends on another row, so they are checked separately.
+COMMERCIAL_CONDITIONAL = ("Retention Percentage", "ABG Percentage", "PBG Percentage")
+
+
+def validate_commercial_values(doc):
+    """Every Commercial table row needs a value. Exceptions: Retention Percentage is needed only when
+    MRB Documents Required is Yes, and ABG / PBG Percentage are handled by validate_bank_guarantee_terms."""
+    rows = [r for r in (doc.get("commercial") or []) if r.label]
+    by_label = {r.label: r for r in rows}
+    missing = [r.label for r in rows
+               if r.label not in COMMERCIAL_CONDITIONAL and not str(r.value or "").strip()]
+    mrb = by_label.get("MRB Documents Required")
+    ret = by_label.get("Retention Percentage")
+    if mrb and str(mrb.value or "").strip().lower() == "yes" and ret and not str(ret.value or "").strip():
+        missing.append("Retention Percentage (needed when MRB Documents Required is Yes)")
+    if missing:
+        frappe.throw(
+            frappe._("Value is mandatory in the Commercial table for: {0}").format("<br>" + "<br>".join(missing)),
+            title=frappe._("Commercial Values Required"),
+        )
+
 
 # ABG / PBG commercial terms: (Required row label, Percentage row label) in the Commercial table.
 BG_TERMS = (

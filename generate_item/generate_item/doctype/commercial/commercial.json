@@ -29,7 +29,8 @@
    "fieldname": "value",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Value"
+   "label": "Value",
+   "mandatory_depends_on": "eval:!['Retention Percentage','ABG Percentage','PBG Percentage'].includes(doc.label)"
   }
  ],
  "grid_page_length": 50,
