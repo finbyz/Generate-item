@@ -1060,3 +1060,16 @@ function handle_ig_return(frm) {
 //         };
 //     };
 // }
+
+// Items table (Sales Order): rows are never deleted by the user, so the Delete button of the row
+// edit form is hidden too. grid_row.js hides it when the table df has cannot_delete_rows.
+frappe.ui.form.on("Order Modification Request", {
+    refresh(frm) {
+        frm.set_df_property("sales_order_item", "cannot_delete_rows", 1);
+        const grid = frm.fields_dict.sales_order_item && frm.fields_dict.sales_order_item.grid;
+        if (grid) {
+            grid.cannot_delete_rows = true;
+            grid.refresh();
+        }
+    },
+});
