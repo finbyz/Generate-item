@@ -352,6 +352,7 @@ doc_events = {
     },
     "Bom Modification Request": {
         "on_submit": "generate_item.utils.bom_tat.on_bmr_submit",
+        "validate": "generate_item.utils.omr_progress_validation.validate_revise_item_progress",
     },
     "BOM Creator": {
         "validate": "generate_item.utils.bom_creator.validate"
