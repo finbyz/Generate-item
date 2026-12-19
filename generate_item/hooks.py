@@ -348,11 +348,11 @@ doc_events = {
         "on_trash" : "generate_item.utils.bom.on_trash"
     },
     "Order Modification Request": {
+        "validate": "generate_item.utils.omr_progress_validation.validate_revise_item_progress",
         "on_submit": "generate_item.utils.bom_tat.on_omr_submit",
     },
     "Bom Modification Request": {
         "on_submit": "generate_item.utils.bom_tat.on_bmr_submit",
-        "validate": "generate_item.utils.omr_progress_validation.validate_revise_item_progress",
     },
     "BOM Creator": {
         "validate": "generate_item.utils.bom_creator.validate"
