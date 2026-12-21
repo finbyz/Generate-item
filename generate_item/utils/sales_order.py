@@ -422,6 +422,24 @@ def before_validate(doc, method=None):
 
 
 
+def zero_free_item_rates(doc, method=None):
+    """Free item lines never carry a price. ERPNext prices a row from its price list rate, so the rate
+    alone is not enough: clear the price list rate, margin and discount too, before the totals are
+    calculated (before_validate). Otherwise the row keeps an amount and adds to the order total."""
+    for i in doc.get("items") or []:
+        if not i.get("is_free_item"):
+            continue
+        i.price_list_rate = 0
+        i.base_price_list_rate = 0
+        i.rate_with_margin = 0
+        i.base_rate_with_margin = 0
+        i.margin_type = ""
+        i.margin_rate_or_amount = 0
+        i.discount_percentage = 0
+        i.discount_amount = 0
+        i.rate = 0
+
+
 def validate_free_items_component(doc, method=None):
 
     if not doc.items:

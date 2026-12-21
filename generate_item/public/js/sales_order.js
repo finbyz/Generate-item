@@ -2918,3 +2918,21 @@ frappe.ui.form.on("Sales Order", {
         });
     }
 });
+
+
+// Free item lines never take a price: whatever the price list or a pricing rule fetches is cleared,
+// so the row keeps rate 0 and does not add to the order total.
+function zero_free_item_price(frm, cdt, cdn) {
+    const row = locals[cdt][cdn];
+    if (!row || !row.is_free_item) return;
+    ["price_list_rate", "rate", "discount_percentage", "discount_amount"].forEach((f) => {
+        if (flt(row[f])) frappe.model.set_value(cdt, cdn, f, 0);
+    });
+}
+
+frappe.ui.form.on("Sales Order Item", {
+    is_free_item: zero_free_item_price,
+    item_code(frm, cdt, cdn) { setTimeout(() => zero_free_item_price(frm, cdt, cdn), 800); },
+    price_list_rate: zero_free_item_price,
+    rate: zero_free_item_price,
+});

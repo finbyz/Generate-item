@@ -272,7 +272,7 @@ doc_events = {
         "before_save": "generate_item.utils.sales_order.before_save",
         "after_insert": "generate_item.utils.crm_notes.on_sales_order_insert",
         "validate": "generate_item.utils.sales_order.validate",
-        "before_validate":"generate_item.utils.sales_order.before_validate",
+        "before_validate": ["generate_item.utils.sales_order.before_validate", "generate_item.utils.sales_order.zero_free_item_rates"],
         "on_submit": ["generate_item.generate_item.doctype.crm_notes.crm_notes.submit_draft_crm_notes", "generate_item.utils.bank_guarantee_alerts.on_submit_notify"],
         # "on_cancel": "generate_item.generate_item.doctype.serial_number.serial_number.on_cancel_sales_order",
          "on_cancel": [
