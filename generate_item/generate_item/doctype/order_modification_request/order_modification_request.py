@@ -342,6 +342,12 @@ class OrderModificationRequest(Document):
         if not self.sales_order or not self.has_manufacturing_changes():
             return
 
+        # A qty increase on a line whose production has started does not touch the existing plan:
+        # its Work Orders stay as they are and the extra qty goes into a new Production Plan.
+        from generate_item.utils.omr_progress_validation import get_started_line_names
+
+        started_lines = get_started_line_names(self)
+
         changed_items = set()
         changed_so_items = set()
         for row in (self.sales_order_item or []):
@@ -356,6 +362,9 @@ class OrderModificationRequest(Document):
                 or (rev_item and rev_item != orig_item)
             )
 
+            if has_qty_change and not has_item_change and getattr(row, "sales_order_item_name", None) in started_lines:
+                continue
+
             if has_qty_change or has_item_change:
                 if orig_item:
                     changed_items.add(orig_item)
@@ -363,6 +372,9 @@ class OrderModificationRequest(Document):
                     changed_items.add(rev_item)
                 if getattr(row, "sales_order_item_name", None):
                     changed_so_items.add(row.sales_order_item_name)
+
+        if not changed_items and not changed_so_items:
+            return
 
         ProductionPlan = frappe.qb.DocType("Production Plan")
         ProductionPlanItem = frappe.qb.DocType("Production Plan Item")
