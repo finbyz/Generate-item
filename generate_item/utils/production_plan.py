@@ -282,15 +282,60 @@ def _capture_original_data_if_needed(pp):
     return True
 
 
+def _get_qty_planned_in_other_plans(pp_name, so_item_names):
+    """Qty already planned per Sales Order line in other Draft / Submitted plans.
+    Matched by line, not item_code, as the item can change on the line."""
+    rows = frappe.db.sql(
+        """
+        SELECT ppi.sales_order_item, SUM(ppi.planned_qty) AS planned_qty
+        FROM `tabProduction Plan Item` ppi
+        INNER JOIN `tabProduction Plan` pp ON pp.name = ppi.parent
+        WHERE ppi.sales_order_item IN %(so_items)s
+        AND IFNULL(ppi.product_bundle_item, '') = ''
+        AND pp.docstatus IN (0, 1)
+        AND pp.name != %(pp_name)s
+        GROUP BY ppi.sales_order_item
+        """,
+        {"so_items": tuple(so_item_names), "pp_name": pp_name},
+        as_dict=True,
+    )
+    covered = {row.sales_order_item: flt(row.planned_qty) for row in rows}
+
+    # Work Orders already made for the line (also those whose plan is cancelled or
+    # missing) must not be planned again. Work Orders of this plan are its own qty.
+    wo_rows = frappe.db.sql(
+        """
+        SELECT sales_order_item, SUM(qty) AS qty
+        FROM `tabWork Order`
+        WHERE sales_order_item IN %(so_items)s
+        AND docstatus = 1
+        AND status != 'Cancelled'
+        AND IFNULL(production_plan_sub_assembly_item, '') = ''
+        AND IFNULL(production_plan, '') != %(pp_name)s
+        GROUP BY sales_order_item
+        """,
+        {"so_items": tuple(so_item_names), "pp_name": pp_name or ""},
+        as_dict=True,
+    )
+    for row in wo_rows:
+        # Plan rows and their Work Orders are the same pieces, so take the larger, not the sum
+        covered[row.sales_order_item] = max(covered.get(row.sales_order_item, 0), flt(row.qty))
+    return covered
+
+
 def _sync_planned_qty_from_sales_orders(pp):
     """Batch-fetch all Sales Order Item data in a single query instead of
     one query per po_item row (fixes N+1), and propagate FG exchanges
     (item_code change on the SO) into the Production Plan row's
-    item_code/description/stock_uom. BOM is intentionally left untouched."""
+    item_code/description/stock_uom. BOM is intentionally left untouched.
+
+    Planned qty is the Sales Order qty less what other plans already cover."""
 
     so_item_names = [d.sales_order_item for d in pp.po_items if d.sales_order_item]
     if not so_item_names:
         return False
+
+    other_planned = _get_qty_planned_in_other_plans(pp.name, so_item_names)
 
     so_item_data = frappe.get_all(
         "Sales Order Item",
@@ -307,11 +352,27 @@ def _sync_planned_qty_from_sales_orders(pp):
         if not so_row or not so_row.qty:
             continue
 
-        # --- 1. Quantity sync (existing behavior) ---
-        if item.planned_qty != so_row.qty:
-            item.planned_qty = so_row.qty
-            item.actual_qty = so_row.qty
-            item.pending_qty = so_row.qty
+        # --- 1. Quantity sync: SO qty less qty in other plans for this line ---
+        target_qty = flt(flt(so_row.qty) - other_planned.get(item.sales_order_item, 0), 6)
+        if target_qty <= 0:
+            # A 0 qty is ignored by the Work Order sync, so stop here instead
+            frappe.throw(
+                _(
+                    "Row {0}: Sales Order line for Item <b>{1}</b> (Batch: {2}) is already fully covered by other Production Plans. Sales Order Qty: {3}, planned in other plans: {4}. Please cancel this Production Plan if it is not needed."
+                ).format(
+                    item.idx,
+                    so_row.item_code,
+                    item.get("custom_batch_no") or "-",
+                    flt(so_row.qty),
+                    other_planned.get(item.sales_order_item, 0),
+                ),
+                title=_("Nothing Left to Plan"),
+            )
+
+        if flt(item.planned_qty) != target_qty:
+            item.planned_qty = target_qty
+            item.actual_qty = target_qty
+            item.pending_qty = target_qty
             changed = True
 
         # --- 2. FG exchange sync: item_code changed on the SO ---
