@@ -467,7 +467,10 @@ function component_of_mandatory(frm, cdt, cdn) {
         ].includes(r.message?.order_type);
         const is_free_item = Boolean(row.is_free_item || row.rev_is_free_item);
         // Required only if item is free AND order is NOT a free issue order
-        const is_reqd = is_free_item && !is_free_issue_order;
+        // A free row that already has its Component Of (from the Sales Order) needs no revised value,
+        // e.g. when only the PO Line No is being changed.
+        const has_component = Boolean((row.rev_component_of || row.component_of || "").trim());
+        const is_reqd = is_free_item && !is_free_issue_order && !has_component;
         const grid_row = frm.fields_dict.sales_order_item?.grid?.grid_rows_by_docname?.[cdn];
         if (grid_row) {
             grid_row.toggle_reqd("rev_component_of", is_reqd);

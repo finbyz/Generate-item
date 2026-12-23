@@ -17,7 +17,7 @@ Rule A (every changed line):
   2. If any Production Plan is Completed: only replacing the item is restricted (that is Rule B above),
      quantity and the other fields can still change.
   3. Otherwise, if any Work Order of those plans is not Draft or Not Started, every change on that line
-     is restricted (item, qty, rate, delivery date and so on).
+     is restricted (item, qty, rate, delivery date and so on), except PO Line No, which can always change.
 """
 from frappe.utils import flt
 
@@ -29,11 +29,12 @@ ALLOWED_WO_STATUS = ("Draft", "Not Started")
 
 
 # (current field, revised field, is a number)
+# PO Line No is not listed on purpose: it is only the customer's reference number and does not
+# affect production, so it can change while a Work Order is in process.
 LINE_CHANGE_FIELDS = (
 	("item", "rev_item", False),
 	("qty", "rev_qty", True),
 	("rate", "rev_rate", True),
-	("po_line_no", "rev_po_line_no", False),
 	("line_status", "rev_line_status", False),
 	("delivery_date", "rev_delivery_date", False),
 	("tag_no", "rev_tag_no", False),
