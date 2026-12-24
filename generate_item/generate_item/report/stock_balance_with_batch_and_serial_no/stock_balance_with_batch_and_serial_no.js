@@ -1,6 +1,6 @@
 // Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors and contributors
 // Copied from erpnext/stock/report/stock_balance/stock_balance.js (version-16, commit 76df2a3f07).
-// Batch/Serial: adds Batch No, Serial No, Group By, Branch, Sales Order, Customer and Only Batch and Serial Items filters.
+// Batch/Serial: adds Batch No, Serial No, Group By, Sales Order, Customer and Only Batch and Serial Items filters.
 // For license information, please see license.txt
 
 frappe.query_reports["Stock Balance with Batch and Serial No"] = {
@@ -35,6 +35,7 @@ frappe.query_reports["Stock Balance with Batch and Serial No"] = {
 			fieldtype: "Link",
 			width: "80",
 			options: "Item Group",
+			default: "Finished Goods",
 		},
 		{
 			fieldname: "item_code",
@@ -126,15 +127,8 @@ frappe.query_reports["Stock Balance with Batch and Serial No"] = {
 			label: __("Group By"),
 			fieldtype: "Select",
 			width: "80",
-			options: "Batch\nBatch and Serial No",
-			default: "Batch",
-		},
-		{
-			fieldname: "branch",
-			label: __("Branch"),
-			fieldtype: "Link",
-			width: "80",
-			options: "Branch",
+			options: "Batch and Serial No\nBatch",
+			default: "Batch and Serial No",
 		},
 		{
 			fieldname: "sales_order",
@@ -200,7 +194,7 @@ frappe.query_reports["Stock Balance with Batch and Serial No"] = {
 			fieldname: "include_zero_stock_items",
 			label: __("Include Zero Stock Items"),
 			fieldtype: "Check",
-			default: 1,
+			default: 0,
 		},
 		{
 			fieldname: "show_dimension_wise_stock",
@@ -217,21 +211,6 @@ frappe.query_reports["Stock Balance with Batch and Serial No"] = {
 			value = "<span style='color:red'>" + value + "</span>";
 		} else if (column.fieldname == "in_qty" && data && data.in_qty > 0) {
 			value = "<span style='color:green'>" + value + "</span>";
-		}
-
-		// Batch/Serial: expired batches in red, batches older than 180 days in orange,
-		// and stock that its Sales Order is still waiting for in blue
-		if (!data || data.is_total_row) {
-			return value;
-		}
-
-		let to_date = frappe.query_report.get_filter_value("to_date");
-		if (column.fieldname == "expiry_date" && data.expiry_date && data.expiry_date < to_date) {
-			value = "<span style='color:var(--red-600);font-weight:600'>" + value + "</span>";
-		} else if (column.fieldname == "batch_age" && data.batch_age > 180 && data.bal_qty > 0) {
-			value = "<span style='color:var(--orange-600);font-weight:600'>" + value + "</span>";
-		} else if (column.fieldname == "so_pending_qty" && data.so_pending_qty > 0) {
-			value = "<span style='color:var(--blue-600);font-weight:600'>" + value + "</span>";
 		}
 
 		return value;

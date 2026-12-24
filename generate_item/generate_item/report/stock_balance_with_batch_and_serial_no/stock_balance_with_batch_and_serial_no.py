@@ -3,7 +3,7 @@
 #
 # Stock Balance with Batch and Serial No
 # Copied from erpnext/stock/report/stock_balance/stock_balance.py (ERPNext version-16, commit 76df2a3f07)
-# and extended to show the balance per batch, and optionally per serial no. Changes from the core
+# and extended to show the balance per batch and serial no, or per batch. Changes from the core
 # report are marked with "Batch/Serial:" comments. Compare against that commit when ERPNext updates.
 
 
@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.query_builder import Tuple
 from frappe.query_builder.functions import Coalesce, Count
-from frappe.utils import add_days, cint, date_diff, flt, getdate
+from frappe.utils import add_days, cint, date_diff, flt, getdate, strip_html
 from frappe.utils.nestedset import get_descendants_of
 from pypika import Order
 from pypika.analytics import RowNumber
@@ -59,11 +59,8 @@ LOT_FIELDS = (
 	"batch_no",
 	"serial_no",
 	"serial_nos",
-	"manufacturing_date",
-	"expiry_date",
 	"is_lot_row",
 	"_serial_qty",
-	"batch_age",
 )
 
 
@@ -110,7 +107,7 @@ class StockBalanceReport:
 		self.set_pool_rate_on_dimension_rows()
 		self.set_lot_details()  # Batch/Serial
 		self.prepare_new_data()
-		self.add_client_details()  # Batch/Serial
+		self.filter_and_sort_rows()  # Batch/Serial
 
 		if not self.columns:
 			self.columns = self.get_columns()
@@ -118,13 +115,10 @@ class StockBalanceReport:
 		self.add_additional_uom_columns()
 		self.add_alt_uom_columns()
 
-		# Batch/Serial: summary cards above the table
-		return self.columns, self.data, None, None, self.get_report_summary()
+		return self.columns, self.data
 
-	# Batch/Serial: SteelStrong details. A batch is made for a Sales Order line (custom_batch_no on
-	# Sales Order Item, or the Batch's reference), warehouses belong to a branch, and Item Location
-	# holds where an item sits in a warehouse.
-	def add_client_details(self) -> None:
+	# Batch/Serial: the Only Batch and Serial Items filter, plain text descriptions and row order
+	def filter_and_sort_rows(self) -> None:
 		if self.filters.get("only_lot_items"):
 			# by the item's settings, so stock of a serial item from before it had serial nos stays
 			lot_items = set()
@@ -139,37 +133,10 @@ class StockBalanceReport:
 				)
 			self.data = [row for row in self.data if row.item_code in lot_items]
 
-		branches = dict(frappe.get_all("Warehouse", fields=["name", "branch"], as_list=True))
+		self.add_sales_order_details()
+
 		for row in self.data:
-			row.branch = branches.get(row.warehouse) or ""
-
-		if branch := self.filters.get("branch"):
-			self.data = [row for row in self.data if row.branch == branch]
-
-		locations = get_item_locations({row.item_code for row in self.data})
-		for row in self.data:
-			row.location = find_location(locations, row.item_code, row.warehouse, row.branch)
-
-		orders = self.get_sales_order_details({row.batch_no for row in self.data if row.get("batch_no")})
-		pending_shown = set()
-		for row in self.data:
-			if not (order := orders.get(row.get("batch_no"))):
-				continue
-
-			row.update({key: value for key, value in order.items() if key != "pending_qty"})
-			# what is left to deliver belongs to the batch, so it is shown once per batch
-			if row.batch_no not in pending_shown:
-				row.so_pending_qty = order.pending_qty
-				pending_shown.add(row.batch_no)
-
-		if sales_order := self.filters.get("sales_order"):
-			self.data = [row for row in self.data if row.get("sales_order") == sales_order]
-
-		if customer := self.filters.get("customer"):
-			self.data = [row for row in self.data if row.get("customer") == customer]
-
-		if self.group_by_serial:
-			self.add_serial_register_details()
+			row.description = strip_html(row.get("description") or "").strip()
 
 		self.data.sort(
 			key=lambda row: (
@@ -179,6 +146,18 @@ class StockBalanceReport:
 				row.get("serial_no") or "",
 			)
 		)
+
+	# Batch/Serial: a batch is made for a Sales Order line, so its rows show that order and customer
+	def add_sales_order_details(self) -> None:
+		orders = self.get_sales_order_details({row.batch_no for row in self.data if row.get("batch_no")})
+		for row in self.data:
+			row.update(orders.get(row.get("batch_no")) or {})
+
+		if sales_order := self.filters.get("sales_order"):
+			self.data = [row for row in self.data if row.get("sales_order") == sales_order]
+
+		if customer := self.filters.get("customer"):
+			self.data = [row for row in self.data if row.get("customer") == customer]
 
 	def get_sales_order_details(self, batch_nos: set) -> dict:
 		if not batch_nos:
@@ -197,33 +176,25 @@ class StockBalanceReport:
 					so.name.as_("sales_order"),
 					so.customer,
 					so.customer_name,
-					so.status.as_("so_status"),
-					soi.delivery_date.as_("so_delivery_date"),
-					soi.stock_qty,
-					(soi.delivered_qty * soi.conversion_factor).as_("delivered_stock_qty"),
 				)
 				.where((so.docstatus == 1) & soi.custom_batch_no.isin(chunk))
 			).run(as_dict=True)
 
 			for line in lines:
-				order = orders.get(line.batch_no)
-				if not order:
-					order = orders[line.batch_no] = frappe._dict(
+				orders.setdefault(
+					line.batch_no,
+					frappe._dict(
 						sales_order=line.sales_order,
 						customer=line.customer,
 						customer_name=line.customer_name,
-						so_status=line.so_status,
-						so_delivery_date=line.so_delivery_date,
-						pending_qty=0.0,
-					)
-				order.pending_qty += max(flt(line.stock_qty) - flt(line.delivered_stock_qty), 0.0)
+					),
+				)
 
 		# batches whose Sales Order line has no custom_batch_no, but which name it as reference
 		missing = {
 			batch.reference_name: name
-			for name, batch in self.batch_details.items()
+			for name, batch in self.get_batch_references(batch_nos - set(orders)).items()
 			if name in batch_nos
-			and name not in orders
 			and batch.reference_doctype == "Sales Order"
 			and batch.reference_name
 		}
@@ -231,80 +202,70 @@ class StockBalanceReport:
 			for order in frappe.get_all(
 				"Sales Order",
 				filters={"name": ("in", list(missing)), "docstatus": 1},
-				fields=["name", "customer", "customer_name", "status", "delivery_date"],
+				fields=["name", "customer", "customer_name"],
 			):
 				orders[missing[order.name]] = frappe._dict(
 					sales_order=order.name,
 					customer=order.customer,
 					customer_name=order.customer_name,
-					so_status=order.status,
-					so_delivery_date=order.delivery_date,
-					pending_qty=None,
 				)
 
 		return orders
 
-	def add_serial_register_details(self) -> None:
-		"""Mfg type and warranty of each serial no, from the Serial Number register."""
-		serial_nos = {row.serial_no for row in self.data if row.get("serial_no")}
-		register = {}
-		for chunk in create_chunks(list(serial_nos)):
-			for entry in frappe.get_all(
-				"Serial Number",
-				filters={"serial_number": ("in", chunk), "docstatus": ("<", 2)},
-				fields=["serial_number", "mfg_type", "warranty_expiry_date"],
-			):
-				register[entry.serial_number] = entry
+	def get_batch_references(self, batch_nos: set) -> dict:
+		if not batch_nos:
+			return {}
 
-		for row in self.data:
-			if entry := register.get(row.get("serial_no")):
-				row.mfg_type = entry.mfg_type
-				row.warranty_expiry_date = entry.warranty_expiry_date
-
-	def get_report_summary(self) -> list:
-		# a batch or serial no is in stock when its own total is, whatever rows it is spread over
-		batch_qty, serial_qty = {}, {}
-		for row in self.data:
-			if row.get("batch_no"):
-				batch_qty[row.batch_no] = batch_qty.get(row.batch_no, 0.0) + flt(row.bal_qty)
-			if row.get("serial_no"):
-				serial_qty[row.serial_no] = serial_qty.get(row.serial_no, 0.0) + flt(row.bal_qty)
-			for serial_no in split_serial_nos(row.get("serial_nos")):
-				serial_qty[serial_no] = 1.0
-
-		batches = {batch for batch, qty in batch_qty.items() if flt(qty, self.float_precision) > 0}
-		serial_count = sum(1 for qty in serial_qty.values() if flt(qty, self.float_precision) > 0)
-		lots = [row for row in self.data if row.get("batch_no") in batches]
-
-		expired = {
-			row.batch_no
-			for row in lots
-			if row.get("expiry_date") and getdate(row.expiry_date) < self.to_date
+		return {
+			batch.name: batch
+			for batch in frappe.get_all(
+				"Batch",
+				filters={"name": ("in", list(batch_nos))},
+				fields=["name", "reference_doctype", "reference_name"],
+			)
 		}
 
-		summary = [
-			{
-				"value": sum(flt(row.bal_val) for row in self.data),
-				"label": _("Balance Value"),
-				"datatype": "Currency",
-				"currency": self.company_currency,
-				"indicator": "Blue",
-			},
-			{"value": len(batches), "label": _("Batches in Stock"), "datatype": "Int", "indicator": "Green"},
-			{"value": serial_count, "label": _("Serial Nos in Stock"), "datatype": "Int", "indicator": "Green"},
-			{
-				"value": len({row.sales_order for row in lots if row.get("sales_order")}),
-				"label": _("Sales Orders with Stock"),
-				"datatype": "Int",
-				"indicator": "Blue",
-			},
-		]
-		if expired:
-			summary.append(
-				{"value": len(expired), "label": _("Expired Batches"), "datatype": "Int", "indicator": "Red"}
-			)
+	def drop_empty_lot_rows(self) -> None:
+		"""Batch/Serial: with zero stock hidden, only batches and serial nos that have a balance qty are
+		listed, so their count matches the balance. Serial-wise valuation can leave a value on a serial
+		no with no qty; it moves to the rows in stock of the same batch (else item and warehouse), so
+		the Balance Value total still ties to Stock Balance."""
+		if self.filters.get("include_zero_stock_items"):
+			return
 
-		return summary
+		lot_rows = [(key, row) for key, row in self.item_warehouse_map.items() if row.get("is_lot_row")]
+		batch_qty = {}
+		for _key, row in lot_rows:
+			batch_key = (row.item_code, row.warehouse, row.batch_no)
+			batch_qty[batch_key] = batch_qty.get(batch_key, 0.0) + row.bal_qty
+
+		empty, by_batch, by_item = [], {}, {}
+		for key, row in lot_rows:
+			# a batch that nets to zero has nothing in stock, even when a serial no came in and its
+			# qty left without one
+			if not flt(row.bal_qty, self.float_precision) or not flt(
+				batch_qty[(row.item_code, row.warehouse, row.batch_no)], self.float_precision
+			):
+				empty.append(key)
+			elif row.bal_qty > 0:
+				by_batch.setdefault((row.item_code, row.warehouse, row.batch_no), []).append(row)
+				by_item.setdefault((row.item_code, row.warehouse), []).append(row)
+
+		carried = {}
+		for key in empty:
+			row = self.item_warehouse_map.pop(key)
+			batch_key = (row.item_code, row.warehouse, row.batch_no)
+			target = batch_key if batch_key in by_batch else (row.item_code, row.warehouse)
+			carried[target] = carried.get(target, 0.0) + flt(row.bal_val)
+
+		for target, value in carried.items():
+			rows = (by_batch if len(target) == 3 else by_item).get(target)
+			if not rows:
+				continue
+			total_qty = sum(row.bal_qty for row in rows)
+			for row in rows:
+				row.bal_val += value * row.bal_qty / total_qty
+				row.val_rate = row.bal_val / row.bal_qty
 
 	def prepare_opening_stock(self) -> None:
 		opening_entries = self.get_entries_from_stock_closing_balance()
@@ -437,6 +398,7 @@ class StockBalanceReport:
 				item_table.item_group,
 				item_table.stock_uom,
 				item_table.item_name,
+				item_table.description,  # Batch/Serial
 			)
 			.where((sle.docstatus < 2) & (sle.is_cancelled == 0))
 			.orderby(sle.posting_datetime)
@@ -687,6 +649,7 @@ class StockBalanceReport:
 		del self.sle_entries
 
 		sre_details = self.get_sre_reserved_qty_details()
+		self.drop_empty_lot_rows()  # Batch/Serial: after the reservations are read
 
 		variant_values = {}
 		if self.filters.get("show_variant_attributes"):
@@ -710,7 +673,6 @@ class StockBalanceReport:
 					else 0.0
 				}
 			)
-			reserved_shown.add(item_warehouse)
 
 			if (
 				not self.filters.get("include_zero_stock_items")
@@ -720,6 +682,7 @@ class StockBalanceReport:
 			):
 				continue
 
+			reserved_shown.add(item_warehouse)
 			self.data.append(report_data)
 
 	def get_sre_reserved_qty_details(self) -> dict:
@@ -816,6 +779,7 @@ class StockBalanceReport:
 				"currency": self.company_currency,
 				"stock_uom": entry.stock_uom,
 				"item_name": entry.item_name,
+				"description": entry.description,  # Batch/Serial
 				"opening_qty": 0.0,
 				"opening_val": 0.0,
 				"in_qty": 0.0,
@@ -923,37 +887,10 @@ class StockBalanceReport:
 			row._serial_qty[serial_no] = row._serial_qty.get(serial_no, 0) + sign
 
 	def set_lot_details(self) -> None:
-		"""Batch/Serial: batch dates, serial nos in stock and the rate of each lot row."""
-		batch_nos = {row.batch_no for row in self.item_warehouse_map.values() if row.get("batch_no")}
-		batches = {}
-		if batch_nos:
-			batches = {
-				batch.name: batch
-				for batch in frappe.get_all(
-					"Batch",
-					filters={"name": ("in", list(batch_nos))},
-					fields=[
-						"name",
-						"manufacturing_date",
-						"expiry_date",
-						"creation",
-						"reference_doctype",
-						"reference_name",
-					],
-				)
-			}
-		self.batch_details = batches
-
+		"""Batch/Serial: serial nos in stock and the rate of each lot row."""
 		for row in self.item_warehouse_map.values():
 			if not row.get("is_lot_row"):
 				continue
-
-			if batch := batches.get(row.batch_no):
-				row.manufacturing_date = batch.manufacturing_date
-				row.expiry_date = batch.expiry_date
-				# age from the manufacturing date, or from when the batch was made
-				if start := batch.manufacturing_date or getdate(batch.creation):
-					row.batch_age = max(date_diff(self.to_date, start), 0)
 
 			serial_qty = row.pop("_serial_qty", None)
 			if serial_qty:
@@ -1040,6 +977,7 @@ class StockBalanceReport:
 				"width": 100,
 			},
 			{"label": _("Item Name"), "fieldname": "item_name", "width": 150},
+			{"label": _("Description"), "fieldname": "description", "fieldtype": "Data", "width": 250},
 			{
 				"label": _("Item Group"),
 				"fieldname": "item_group",
@@ -1054,9 +992,7 @@ class StockBalanceReport:
 				"options": "Warehouse",
 				"width": 100,
 			},
-			# Batch/Serial: where the stock is, and which lot and order it belongs to
-			{"label": _("Branch"), "fieldname": "branch", "fieldtype": "Link", "options": "Branch", "width": 90},
-			{"label": _("Location"), "fieldname": "location", "fieldtype": "Data", "width": 100},
+			# Batch/Serial
 			{
 				"label": _("Batch No"),
 				"fieldname": "batch_no",
@@ -1076,38 +1012,10 @@ class StockBalanceReport:
 					"width": 120,
 				}
 			)
-			columns.extend(
-				[
-					{"label": _("Mfg Type"), "fieldname": "mfg_type", "fieldtype": "Data", "width": 110},
-					{
-						"label": _("Warranty Expiry"),
-						"fieldname": "warranty_expiry_date",
-						"fieldtype": "Date",
-						"width": 105,
-					},
-				]
-			)
 		else:
 			columns.append(
 				{"label": _("Serial Nos in Stock"), "fieldname": "serial_nos", "fieldtype": "Small Text", "width": 150}
 			)
-
-		columns.extend(
-			[
-				{
-					"label": _("Sales Order"),
-					"fieldname": "sales_order",
-					"fieldtype": "Link",
-					"options": "Sales Order",
-					"width": 110,
-				},
-				{"label": _("Customer"), "fieldname": "customer_name", "fieldtype": "Data", "width": 160},
-				{"label": _("SO Delivery Date"), "fieldname": "so_delivery_date", "fieldtype": "Date", "width": 105},
-				{"label": _("Manufacturing Date"), "fieldname": "manufacturing_date", "fieldtype": "Date", "width": 110},
-				{"label": _("Expiry Date"), "fieldname": "expiry_date", "fieldtype": "Date", "width": 100},
-				{"label": _("Batch Age (Days)"), "fieldname": "batch_age", "fieldtype": "Int", "width": 90, "disable_total": 1},
-			]
-		)
 
 		if self.filters.get("show_dimension_wise_stock"):
 			for dimension in get_inventory_dimensions():
@@ -1120,6 +1028,19 @@ class StockBalanceReport:
 						"width": 110,
 					}
 				)
+
+		columns.extend(
+			[
+				{
+					"label": _("Sales Order"),
+					"fieldname": "sales_order",
+					"fieldtype": "Link",
+					"options": "Sales Order",
+					"width": 130,
+				},
+				{"label": _("Customer"), "fieldname": "customer_name", "fieldtype": "Data", "width": 180},
+			]
+		)
 
 		columns.extend(
 			[
@@ -1190,22 +1111,6 @@ class StockBalanceReport:
 					"fieldtype": "Float",
 					"width": 80,
 					"convertible": "qty",
-				},
-				# Batch/Serial: what the batch's Sales Order still has to deliver, in stock UOM
-				{
-					"label": _("SO Pending Qty"),
-					"fieldname": "so_pending_qty",
-					"fieldtype": "Float",
-					"width": 100,
-					"convertible": "qty",
-				},
-				{"label": _("SO Status"), "fieldname": "so_status", "fieldtype": "Data", "width": 110},
-				{
-					"label": _("Company"),
-					"fieldname": "company",
-					"fieldtype": "Link",
-					"options": "Company",
-					"width": 100,
 				},
 			]
 		)
@@ -1438,6 +1343,7 @@ def filter_items_with_no_transactions(
 				"item_code",
 				"warehouse",
 				"item_name",
+				"description",  # Batch/Serial
 				"item_group",
 				"project",
 				"stock_uom",
@@ -1476,36 +1382,6 @@ def get_variants_attributes() -> list[str]:
 def create_chunks(values: list, size: int = 1000):
 	for start in range(0, len(values), size):
 		yield values[start : start + size]
-
-
-def get_item_locations(item_codes: set) -> dict:
-	"""Item Location rows by (item, warehouse), read in one go. Same matching as get_item_location
-	in the Stock Balance With Location report: warehouse_1 or warehouse_2, and the warehouse's
-	branch when it has one."""
-	locations = {}
-	if not item_codes or not frappe.db.table_exists("Item Location"):
-		return locations
-
-	for chunk in create_chunks(list(item_codes)):
-		for entry in frappe.get_all(
-			"Item Location",
-			filters={"item": ("in", chunk)},
-			fields=["item", "warehouse_1", "warehouse_2", "branch", "location"],
-			order_by="creation asc",
-		):
-			for warehouse in {entry.warehouse_1, entry.warehouse_2}:
-				if warehouse:
-					locations.setdefault((entry.item, warehouse), []).append(entry)
-
-	return locations
-
-
-def find_location(locations: dict, item_code: str, warehouse: str, branch: str | None) -> str:
-	for entry in locations.get((item_code, warehouse), []):
-		if not branch or entry.branch == branch:
-			return entry.location or ""
-
-	return ""
 
 
 def is_lot_tracked(row) -> bool:
