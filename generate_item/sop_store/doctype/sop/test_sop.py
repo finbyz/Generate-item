@@ -70,7 +70,13 @@ class TestSOP(unittest.TestCase):
 
 	def upload(self, name, content, is_private=0):
 		file = frappe.get_doc(doctype="File", file_name=name, content=content, is_private=is_private).insert()
-		self.addCleanup(lambda: file.reload().delete_file_data_content())
+
+		def remove():
+			if frappe.db.exists("File", file.name):
+				file.reload()
+			file.delete_file_data_content()
+
+		self.addCleanup(remove)
 		return file
 
 	def test_upload_becomes_private(self):
@@ -114,6 +120,89 @@ class TestSOP(unittest.TestCase):
 			self.assertFalse(frappe.has_permission("SOP", ptype), ptype)
 		for ptype in ("read", "write", "create", "delete"):
 			self.assertFalse(frappe.has_permission("SOP File", ptype), ptype)
+
+	def test_a_new_file_is_a_new_revision(self):
+		self.assertEqual(self.sop.revision_no, 0)
+		file = self.upload("sop-test-revised.pdf", make_pdf(3))
+		revised = frappe.get_doc(doctype="SOP File", sop_title="Revised", file=file.file_url).insert()
+
+		self.sop.sop_file = revised.name
+		with self.assertRaises(frappe.ValidationError):
+			self.sop.save()
+		self.sop.reload()
+		self.sop.sop_file = revised.name
+		self.sop.revision_reason = "New limits"
+		self.sop.save()
+
+		self.assertEqual(self.sop.revision_no, 1)
+		self.assertFalse(self.sop.revision_reason)
+		self.assertEqual(
+			[(r.revision_no, r.sop_file, r.reason) for r in self.sop.revisions],
+			[(0, "Test", "First issue"), (1, "Revised", "New limits")],
+		)
+		self.assertEqual(len(get_pages(self.sop.name)), 3)
+
+		# A change that keeps the file is not a revision
+		self.sop.sop_title = "Renamed"
+		self.sop.save()
+		self.assertEqual(self.sop.revision_no, 1)
+
+		frappe.set_user(READER)
+		sop = frappe.client.get("SOP", self.sop.name)
+		self.assertEqual(sop["revision_no"], 1)
+		self.assertFalse(sop.get("revisions"))
+
+	def revise(self):
+		file = self.upload("sop-test-b.pdf", make_pdf(3), is_private=1)
+		new = frappe.get_doc(doctype="SOP File", sop_title="Test B", file=file.file_url).insert()
+		self.sop.sop_file = new.name
+		self.sop.revision_reason = "Second"
+		self.sop.save()
+		return new
+
+	def test_sop_manager_sees_history_and_deletes_only_old_files(self):
+		new = self.revise()
+		frappe.get_doc("User", READER).add_roles("SOP Manager")
+		frappe.set_user(READER)
+		sop = frappe.client.get("SOP", self.sop.name)
+		self.assertEqual(sop["sop_file"], new.name)
+		self.assertEqual(len(sop["revisions"]), 2)
+		for ptype in ("write", "create", "delete"):
+			self.assertFalse(frappe.has_permission("SOP", ptype), ptype)
+		for ptype in ("write", "create"):
+			self.assertFalse(frappe.has_permission("SOP File", ptype), ptype)
+
+		with self.assertRaises(frappe.ValidationError):
+			frappe.delete_doc("SOP File", new.name)
+		frappe.delete_doc("SOP File", self.sop_file.name)
+
+		self.assertFalse(frappe.db.exists("SOP File", self.sop_file.name))
+		self.assertFalse(frappe.db.exists("File", self.file.name))
+		frappe.set_user("Administrator")
+		self.sop.reload()
+		self.assertEqual(
+			[(r.revision_no, r.sop_file) for r in self.sop.revisions],
+			[(0, "Test"), (1, "Test B")],
+		)
+		self.sop.sop_title = "Still saves"
+		self.sop.save()
+
+	def test_reader_cannot_delete_files(self):
+		self.revise()
+		frappe.set_user(READER)
+		with self.assertRaises(frappe.PermissionError):
+			frappe.delete_doc("SOP File", self.sop_file.name)
+
+	def test_attachment_in_use_cannot_be_removed(self):
+		with self.assertRaises(frappe.ValidationError):
+			frappe.delete_doc("File", self.file.name)
+		self.assertTrue(os.path.exists(self.file.get_full_path()))
+
+	def test_file_in_use_cannot_be_replaced(self):
+		other = self.upload("sop-test-replace.pdf", make_pdf(1), is_private=1)
+		self.sop_file.file = other.file_url
+		with self.assertRaises(frappe.ValidationError):
+			self.sop_file.save()
 
 	def test_nobody_can_print(self):
 		for doc in (self.sop, self.sop_file):
@@ -166,9 +255,9 @@ class TestSOP(unittest.TestCase):
 		self.assertEqual(response.mimetype, "application/octet-stream")
 		self.assertNotIn(b"JFIF", response.data)
 		self.assertEqual(response.headers["Cache-Control"], "no-store")
-		# The page is blank, so anything that is not white is the watermark
+		# The page is blank and has no watermark
 		darkest = Image.open(io.BytesIO(decrypt(response.data))).convert("L").getextrema()[0]
-		self.assertLess(darkest, 230)
+		self.assertGreater(darkest, 250)
 		for page in (0, 3):
 			with self.assertRaises(frappe.DoesNotExistError):
 				get_page(self.sop.name, page, PUBLIC_KEY)

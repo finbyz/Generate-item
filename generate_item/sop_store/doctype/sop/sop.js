@@ -1,9 +1,9 @@
 // Copyright (c) 2026, Finbyz and contributors
 // For license information, please see license.txt
 
-// Pages are black unless a person is holding the mouse button, a finger or the Space key. AI tools
-// click and take their screenshot as separate steps, so they capture black pages. Browsers cannot
-// block capture while someone is reading, which is what the watermark is for.
+// Pages are read only in full screen, and are black there unless a person is holding the mouse button,
+// a finger or the Space key. AI tools click and take their screenshot as separate steps, so they capture
+// black pages. Browsers cannot block capture while someone is reading.
 
 frappe.ui.form.on("SOP", {
 	onload(frm) {
@@ -44,12 +44,17 @@ async function show_sop(frm) {
 	});
 	if (!sizes || $wrapper.data("sop-key") !== key) return;
 
-	const $viewer = $(`<div class="sop-viewer">
+	const $open = $(`<button type="button" class="btn btn-primary sop-open">${__(
+		"Read in Full Screen"
+	)}</button>`).appendTo($wrapper);
+	const $viewer = $(`<div class="sop-viewer" tabindex="-1">
 		<div class="sop-notice">${__(
-			"Press and hold the mouse button here, or hold the Space key, to read. Scroll while holding."
+			"Press and hold the mouse button here, or hold the Space key, to read. Scroll while holding. Press Esc to close."
 		)}</div>
+		<div class="sop-error"></div>
 	</div>`).appendTo($wrapper);
 	$viewer.on("contextmenu dragstart selectstart copy", (e) => e.preventDefault());
+	$open.on("click", () => open_full_screen($viewer[0]));
 
 	// Pages load only once the reader holds to read, and as they get near
 	const observer = new IntersectionObserver(
@@ -61,7 +66,7 @@ async function show_sop(frm) {
 			}
 			paint();
 		},
-		{ rootMargin: "600px" }
+		{ root: $viewer[0], rootMargin: "600px" }
 	);
 	pages = sizes.map(([width, height], i) => {
 		const canvas = document.createElement("canvas");
@@ -93,13 +98,13 @@ async function load_page(page) {
 		body: new URLSearchParams({ sop: page.sop, page: page.number, public_key }),
 	});
 	if (!response.ok) {
-		frappe.show_alert({
-			message:
-				response.status === 429
-					? __("Too many SOP pages opened. Please try again in a few minutes.")
-					: __("Could not load page {0}. Please refresh.", [page.number]),
-			indicator: "red",
-		});
+		// An alert would not be seen in full screen
+		page.canvas
+			.closest(".sop-viewer")
+			.querySelector(".sop-error").textContent =
+			response.status === 429
+				? __("Too many SOP pages opened. Please try again in a few minutes.")
+				: __("Could not load page {0}. Please refresh.", [page.number]);
 		return;
 	}
 	page.image = await decrypt_image(await response.arrayBuffer(), privateKey);
@@ -134,7 +139,22 @@ function paint() {
 	}
 }
 
+function full_screen_element() {
+	return document.fullscreenElement || document.webkitFullscreenElement;
+}
+
+async function open_full_screen(viewer) {
+	const request = viewer.requestFullscreen || viewer.webkitRequestFullscreen;
+	try {
+		await request.call(viewer);
+		viewer.focus();
+	} catch {
+		frappe.msgprint(__("This device cannot show full screen. Please open the SOP on a computer."));
+	}
+}
+
 function set_reading(value) {
+	value = value && Boolean(full_screen_element());
 	if (reading === value) return;
 	reading = value;
 	document.body.classList.toggle("sop-reading", value);
@@ -155,7 +175,9 @@ function setup_hold_to_read() {
 	for (const event of ["mouseup", "touchend", "touchcancel", "blur", "beforeprint"]) {
 		window.addEventListener(event, hide);
 	}
-	document.addEventListener("visibilitychange", hide);
+	for (const event of ["visibilitychange", "fullscreenchange", "webkitfullscreenchange"]) {
+		document.addEventListener(event, hide);
+	}
 
 	const on_key = (e) => {
 		if (!is_open() || !e.isTrusted) return;
@@ -183,7 +205,11 @@ function setup_hold_to_read() {
 	window.addEventListener("keyup", on_key, true);
 
 	frappe.dom.set_style(`
-		.sop-viewer { background: var(--gray-200); padding: 16px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+		.sop-viewer:not(:fullscreen) { display: none; }
+		.sop-open { display: block; margin: 40px auto; }
+		.sop-error { position: sticky; top: 0; color: #fff; background: var(--red-600); text-align: center; }
+		.sop-error:empty { display: none; }
+		.sop-viewer { overflow-y: auto; background: var(--gray-900); padding: 16px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
 		.sop-viewer canvas { display: block; width: 100%; max-width: 900px; margin: 0 auto 16px; background: #000; }
 		.sop-reading .sop-viewer canvas { background: #fff; }
 		.sop-notice { position: sticky; top: 40vh; height: 0; padding: 0 40px; color: #fff; text-align: center; pointer-events: none; }

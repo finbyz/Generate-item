@@ -31,6 +31,19 @@ class SOPFile(Document):
 			self.file = file.file_url
 
 		validate_pdf(file.get_full_path())
+		self.keep_revisions()
+
+	def keep_revisions(self):
+		old = self.get_doc_before_save()
+		if old and old.file != self.file and frappe.db.exists("SOP", {"sop_file": self.name}):
+			frappe.throw(
+				_("This file is in use. To revise, create a new SOP File and select it on the SOP.")
+			)
+
+	def on_trash(self):
+		"""Old revision files can be deleted. The history keeps their titles as text."""
+		if sop := frappe.db.get_value("SOP", {"sop_file": self.name}):
+			frappe.throw(_("This file is the current one of {0}. Revise the SOP before deleting it.").format(sop))
 
 	def before_print(self, settings=None):
 		# The print view would show the path of the private file
