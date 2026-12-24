@@ -240,7 +240,8 @@ doc_events = {
     "Purchase Receipt": {
         "before_save": "generate_item.utils.purchase_receipt.before_save",
         "before_submit": [
-            "generate_item.mould_set_management.pattern_usage.before_submit",
+            # Pattern usage counter disabled (24-Dec-2026): no Pattern Sets on live yet, it blocked GRN submit
+            # "generate_item.mould_set_management.pattern_usage.before_submit",
             "generate_item.utils.pattern_serial.create_pattern_serials",
         ],
         "validate": [
@@ -249,11 +250,11 @@ doc_events = {
         ],
         "on_submit": [
             "generate_item.utils.purchase_receipt.update_received_qty_stock_uom",
-            "generate_item.mould_set_management.pattern_usage.on_submit",
+            # "generate_item.mould_set_management.pattern_usage.on_submit",
         ],
         "on_cancel": [
             "generate_item.utils.purchase_receipt.update_received_qty_stock_uom",
-            "generate_item.mould_set_management.pattern_usage.on_cancel",
+            # "generate_item.mould_set_management.pattern_usage.on_cancel",
         ],
  
     },  
