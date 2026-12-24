@@ -18,13 +18,21 @@ frappe.query_reports["Pending Pattern Set Transfer"] = {
 			options: "Company",
 			default: frappe.defaults.get_user_default("Company"),
 		},
+		{
+			// Branch comes from the Purchase Order of the transfer. Transfers without a PO have no
+			// branch, so they are hidden when a branch is selected and shown when it is empty.
+			fieldname: "branch",
+			label: __("Branch"),
+			fieldtype: "Link",
+			options: "Branch",
+		},
 		{ fieldname: "from_date", label: __("Created From"), fieldtype: "Date" },
 		{ fieldname: "to_date", label: __("Created To"), fieldtype: "Date" },
 		{
 			fieldname: "transfer_type",
 			label: __("Transfer Type"),
 			fieldtype: "Select",
-			options: "\nCompany to Supplier\nSupplier to Supplier\nSupplier to Company\nCompany to Company",
+			options: "\nCompany to Supplier\nSupplier to Supplier\nSupplier to Company",
 		},
 		{ fieldname: "source_supplier", label: __("From Supplier"), fieldtype: "Link", options: "Supplier" },
 		{ fieldname: "target_supplier", label: __("To Supplier"), fieldtype: "Link", options: "Supplier" },
@@ -36,6 +44,12 @@ frappe.query_reports["Pending Pattern Set Transfer"] = {
 			options: "Purchase Order",
 			// Submitted and cancelled POs: drafts on a cancelled PO must be found too (to delete them).
 			get_query: () => ({ filters: { docstatus: ["!=", 0] } }),
+		},
+		{
+			// Checked: only transfers that have no Purchase Order. Unchecked: all transfers.
+			fieldname: "without_purchase_order",
+			label: __("Without Purchase Order"),
+			fieldtype: "Check",
 		},
 		{ fieldname: "owner", label: __("Created By"), fieldtype: "Link", options: "User" },
 		{

@@ -69,6 +69,94 @@ def validate(doc, method):
             i.bom_no = ""
     # validate_duplicate_so(doc, method)
     check_warranty(doc)
+    validate_retention_percentage(doc)
+    validate_commercial_values(doc)
+    validate_bank_guarantee_terms(doc)
+    from generate_item.utils.bank_guarantee import sync_bank_guarantee
+    sync_bank_guarantee(doc)
+    from generate_item.utils.manufacturing_clearance import validate_clearance
+    validate_clearance(doc)
+
+
+def validate_retention_percentage(doc):
+    """Retention Percentage must be a plain number (0 to 100), no % sign or text.
+    SO Approval TAT multiplies the net total by this value."""
+    value = str(doc.get("retention_percentage") or "").strip()
+    if not value:
+        # Not mandatory: the Commercial T&C fields may be left blank
+        return
+    import re
+    if not re.fullmatch(r"\d+(\.\d+)?", value) or float(value) > 100:
+        frappe.throw(
+            frappe._("Retention Percentage must be a number between 0 and 100 without the % sign, for example 5."),
+            title=frappe._("Invalid Retention Percentage"),
+        )
+
+# Commercial table rows whose value depends on another row, so they are checked separately.
+COMMERCIAL_CONDITIONAL = ("Retention Percentage", "ABG Percentage", "PBG Percentage")
+
+
+def validate_commercial_values(doc):
+    """Every Commercial table row needs a value. Exceptions: Retention Percentage is needed only when
+    MRB Documents Required is Yes, and ABG / PBG Percentage are handled by validate_bank_guarantee_terms."""
+    rows = [r for r in (doc.get("commercial") or []) if r.label]
+    by_label = {r.label: r for r in rows}
+    missing = [r.label for r in rows
+               if r.label not in COMMERCIAL_CONDITIONAL and not str(r.value or "").strip()]
+    mrb = by_label.get("MRB Documents Required")
+    ret = by_label.get("Retention Percentage")
+    if mrb and str(mrb.value or "").strip().lower() == "yes" and ret and not str(ret.value or "").strip():
+        missing.append("Retention Percentage (needed when MRB Documents Required is Yes)")
+    if missing:
+        frappe.throw(
+            frappe._("Value is mandatory in the Commercial table for: {0}").format("<br>" + "<br>".join(missing)),
+            title=frappe._("Commercial Values Required"),
+        )
+
+
+# ABG / PBG commercial terms: (Required row label, Percentage row label) in the Commercial table.
+BG_TERMS = (
+    ("ABG Required", "ABG Percentage", "ABG"),
+    ("PBG Required", "PBG Percentage", "PBG"),
+)
+
+
+def validate_bank_guarantee_terms(doc):
+    """ABG / PBG rows of the Commercial table.
+    Required must be Yes or No. When Yes, the percentage is mandatory (more than 0, up to 100,
+    plain number). When No or blank, the percentage must be blank. Step 3 (Bank Guarantee table)
+    and the BG alerts read these values."""
+    import re
+    rows = {r.label: r for r in (doc.get("commercial") or []) if r.label}
+    for req_label, pct_label, short in BG_TERMS:
+        req_row, pct_row = rows.get(req_label), rows.get(pct_label)
+        req = str(req_row.value or "").strip() if req_row else ""
+        pct = str(pct_row.value or "").strip() if pct_row else ""
+        if req and req.lower() not in ("yes", "no"):
+            frappe.throw(frappe._("{0} must be Yes or No.").format(req_label), title=frappe._("Invalid {0} Term").format(short))
+        if req:
+            req_row.value = "Yes" if req.lower() == "yes" else "No"
+        if req.lower() == "yes":
+            if not re.fullmatch(r"\d+(\.\d+)?", pct) or not (0 < float(pct) <= 100):
+                frappe.throw(
+                    frappe._("{0} is required when {1} is Yes. Enter a number above 0 and up to 100 without the % sign, for example 10.").format(pct_label, req_label),
+                    title=frappe._("{0} Percentage Required").format(short),
+                )
+        elif pct:
+            frappe.throw(
+                frappe._("{0} must be blank unless {1} is Yes.").format(pct_label, req_label),
+                title=frappe._("{0} Percentage Not Allowed").format(short),
+            )
+
+
+def before_update_after_submit(doc, method=None):
+    """Frappe does not run `validate` when an approved Sales Order is edited, so the rules that must also
+    hold after approval run here: Bank Guarantee (Finance-only changes, status history) and GAD / QAP clearance."""
+    from generate_item.utils.bank_guarantee import sync_bank_guarantee
+    from generate_item.utils.manufacturing_clearance import validate_clearance
+    sync_bank_guarantee(doc)
+    validate_clearance(doc)
+
 
 def on_update(doc, method):
     for i in doc.items:
@@ -332,6 +420,24 @@ def create_crm_note_from_sales_order(sales_order):
 def before_validate(doc, method=None):
     validate_free_items_component(doc)
 
+
+
+def zero_free_item_rates(doc, method=None):
+    """Free item lines never carry a price. ERPNext prices a row from its price list rate, so the rate
+    alone is not enough: clear the price list rate, margin and discount too, before the totals are
+    calculated (before_validate). Otherwise the row keeps an amount and adds to the order total."""
+    for i in doc.get("items") or []:
+        if not i.get("is_free_item"):
+            continue
+        i.price_list_rate = 0
+        i.base_price_list_rate = 0
+        i.rate_with_margin = 0
+        i.base_rate_with_margin = 0
+        i.margin_type = ""
+        i.margin_rate_or_amount = 0
+        i.discount_percentage = 0
+        i.discount_amount = 0
+        i.rate = 0
 
 
 def validate_free_items_component(doc, method=None):

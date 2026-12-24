@@ -8,6 +8,11 @@ from frappe.utils import cint, cstr, flt, get_link_to_form
 
 
 def validate(doc, method):
+    # Item Branch flows to Purchase Receipt Item, where it is mandatory: never leave it empty
+    if doc.get("branch"):
+        for row in doc.items:
+            if not row.get("branch"):
+                row.branch = doc.branch
     validate_duplicate_po(doc, method)
     validate_serial_numbers(doc)
     for i in doc.items:

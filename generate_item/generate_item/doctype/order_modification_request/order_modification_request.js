@@ -467,7 +467,10 @@ function component_of_mandatory(frm, cdt, cdn) {
         ].includes(r.message?.order_type);
         const is_free_item = Boolean(row.is_free_item || row.rev_is_free_item);
         // Required only if item is free AND order is NOT a free issue order
-        const is_reqd = is_free_item && !is_free_issue_order;
+        // A free row that already has its Component Of (from the Sales Order) needs no revised value,
+        // e.g. when only the PO Line No is being changed.
+        const has_component = Boolean((row.rev_component_of || row.component_of || "").trim());
+        const is_reqd = is_free_item && !is_free_issue_order && !has_component;
         const grid_row = frm.fields_dict.sales_order_item?.grid?.grid_rows_by_docname?.[cdn];
         if (grid_row) {
             grid_row.toggle_reqd("rev_component_of", is_reqd);
@@ -1060,3 +1063,16 @@ function handle_ig_return(frm) {
 //         };
 //     };
 // }
+
+// Items table (Sales Order): rows are never deleted by the user, so the Delete button of the row
+// edit form is hidden too. grid_row.js hides it when the table df has cannot_delete_rows.
+frappe.ui.form.on("Order Modification Request", {
+    refresh(frm) {
+        frm.set_df_property("sales_order_item", "cannot_delete_rows", 1);
+        const grid = frm.fields_dict.sales_order_item && frm.fields_dict.sales_order_item.grid;
+        if (grid) {
+            grid.cannot_delete_rows = true;
+            grid.refresh();
+        }
+    },
+});

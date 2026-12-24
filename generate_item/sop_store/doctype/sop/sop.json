@@ -1,0 +1,88 @@
+{
+ "actions": [],
+ "autoname": "SOP-.####",
+ "creation": "2026-12-16 10:40:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sop_title",
+  "column_break_1",
+  "department",
+  "sop_file",
+  "section_break_viewer",
+  "viewer"
+ ],
+ "fields": [
+  {
+   "fieldname": "sop_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Department",
+   "options": "Department"
+  },
+  {
+   "description": "Source document. Visible to System Managers only.",
+   "fieldname": "sop_file",
+   "fieldtype": "Link",
+   "label": "SOP File",
+   "options": "SOP File",
+   "permlevel": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_break_viewer",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "viewer",
+   "fieldtype": "HTML",
+   "label": "Viewer"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 11:20:00.000000",
+ "modified_by": "Administrator",
+ "module": "SOP Store",
+ "name": "SOP",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Desk User"
+  }
+ ],
+ "search_fields": "sop_title",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "sop_title"
+}

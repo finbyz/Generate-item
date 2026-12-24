@@ -1,0 +1,51 @@
+{
+ "actions": [],
+ "autoname": "SOPF-.####",
+ "creation": "2026-12-16 10:40:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sop_title",
+  "file"
+ ],
+ "fields": [
+  {
+   "fieldname": "sop_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "reqd": 1
+  },
+  {
+   "description": "PDF only. The file is always kept private and only System Managers can open it.",
+   "fieldname": "file",
+   "fieldtype": "Attach",
+   "label": "PDF File",
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 11:20:00.000000",
+ "modified_by": "Administrator",
+ "module": "SOP Store",
+ "name": "SOP File",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "search_fields": "sop_title",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "sop_title",
+ "track_changes": 1
+}

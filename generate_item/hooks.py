@@ -72,10 +72,11 @@ doctype_js = {"Item" : "public/js/item.js",
               "BOM Creator" : "public/js/bom_creator.js",
               "Material Request" : ["public/js/material_request.js","public/js/scenario_workflow.js"],
               "Purchase Receipt" : "public/js/purchase_receipt.js",
+              "Payment Entry" : "public/js/payment_entry_branch_series.js",
               "Production Plan" : "public/js/production_plan.js",
               "Purchase Order" : ["public/js/purchase_order.js","public/js/purchase_order_pattern_set.js"],
               "Purchase Invoice" : "public/js/purchase_invoice.js",
-              "Stock Entry" : ["public/js/stock_entry.js","public/js/scenario_workflow.js","public/js/stock_entry_warehouse_filter.js"],
+              "Stock Entry" : ["public/js/stock_entry.js","public/js/scenario_workflow.js","public/js/stock_entry_warehouse_filter.js","public/js/stock_entry_branch_series.js"],
               "Subcontracting Order" : "public/js/subcontracting_order.js",
               "Delivery Note" : "public/js/delivery_note.js",
               "Sales Invoice" : "public/js/sales_invoice.js",
@@ -190,6 +191,10 @@ after_migrate = [
 # override_doctype_class = {
 # 	"ToDo": "custom_app.overrides.CustomToDo"
 # }
+extend_doctype_class = {
+    "File": "generate_item.sop_store.file.SOPFileDownload",
+}
+
 override_doctype_class = {
     "Item": "generate_item.overrides.custom_item.CustomItem",
     "BOM": "generate_item.overrides.custombom.CustomBOM",
@@ -234,13 +239,22 @@ doc_events = {
     
     "Purchase Receipt": {
         "before_save": "generate_item.utils.purchase_receipt.before_save",
-        "before_submit": "generate_item.utils.pattern_serial.create_pattern_serials",
+        "before_submit": [
+            "generate_item.mould_set_management.pattern_usage.before_submit",
+            "generate_item.utils.pattern_serial.create_pattern_serials",
+        ],
         "validate": [
             "generate_item.utils.purchase_receipt.validate",
             "generate_item.mould_set_management.stock_guards.validate_serial_movement_in_generic_stock_doc",
         ],
-        "on_submit": "generate_item.utils.purchase_receipt.update_received_qty_stock_uom",
-        "on_cancel": "generate_item.utils.purchase_receipt.update_received_qty_stock_uom"
+        "on_submit": [
+            "generate_item.utils.purchase_receipt.update_received_qty_stock_uom",
+            "generate_item.mould_set_management.pattern_usage.on_submit",
+        ],
+        "on_cancel": [
+            "generate_item.utils.purchase_receipt.update_received_qty_stock_uom",
+            "generate_item.mould_set_management.pattern_usage.on_cancel",
+        ],
  
     },  
     "Stock Entry": {
@@ -262,8 +276,8 @@ doc_events = {
         "before_save": "generate_item.utils.sales_order.before_save",
         "after_insert": "generate_item.utils.crm_notes.on_sales_order_insert",
         "validate": "generate_item.utils.sales_order.validate",
-        "before_validate":"generate_item.utils.sales_order.before_validate",
-        "on_submit": "generate_item.generate_item.doctype.crm_notes.crm_notes.submit_draft_crm_notes",
+        "before_validate": ["generate_item.utils.sales_order.before_validate", "generate_item.utils.sales_order.zero_free_item_rates"],
+        "on_submit": ["generate_item.generate_item.doctype.crm_notes.crm_notes.submit_draft_crm_notes", "generate_item.utils.bank_guarantee_alerts.on_submit_notify"],
         # "on_cancel": "generate_item.generate_item.doctype.serial_number.serial_number.on_cancel_sales_order",
          "on_cancel": [
         "generate_item.generate_item.doctype.serial_number.serial_number.on_cancel_sales_order",
@@ -271,6 +285,7 @@ doc_events = {
     ],
         "before_cancel": "generate_item.generate_item.doctype.serial_number.serial_number.before_cancel_sales_order",
          "on_update_after_submit": "generate_item.generate_item.doctype.serial_number.serial_number.on_update_sales_order",
+        "before_update_after_submit": "generate_item.utils.sales_order.before_update_after_submit",
     },
         #     "before_save": "generate_item.utils.sales_order.before_save",
         # "validate": "generate_item.utils.sales_order.validate",
@@ -337,6 +352,7 @@ doc_events = {
         "on_trash" : "generate_item.utils.bom.on_trash"
     },
     "Order Modification Request": {
+        "validate": "generate_item.utils.omr_progress_validation.validate_revise_item_progress",
         "on_submit": "generate_item.utils.bom_tat.on_omr_submit",
     },
     "Bom Modification Request": {
@@ -413,6 +429,8 @@ scheduler_events = {
 	"daily": [
 		"generate_item.scheduler_events.daily_material_request_update.update_material_request_with_production_plan",
         "generate_item.scheduler_events.auto_linking_pp_with_mr.auto_link_production_plan",
+		"generate_item.utils.bank_guarantee_alerts.run_daily",
+		"generate_item.utils.so_approval_delay_alerts.run_daily",
 		"generate_item.utils.report_email_scheduler.execute_weekly_report_email_scheduler"
 	],
 	"hourly": [
@@ -439,6 +457,11 @@ scheduler_events = {
         ],
          "*/5 * * * *": [
             "generate_item.utils.repot_email_schedule.process_scheduled_reports"
+        ],
+        # Pending Pattern Set Transfer email: own scheduler, every morning at 9:00. The function sends
+        # to each branch group only when 3 days passed since that group's last email.
+        "0 9 * * *": [
+            "generate_item.mould_set_management.report.pending_pattern_set_transfer.pending_pattern_set_transfer.scheduled_email"
         ]
     }
 
@@ -472,7 +495,9 @@ override_whitelisted_methods = {
     "erpnext.controllers.stock_controller.make_quality_inspections": "generate_item.utils.purchase_receipt.make_quality_inspections",
     "erpnext.buying.doctype.purchase_order.purchase_order.make_subcontracting_order":"generate_item.utils.purchase_order.custom_make_subcontracting_order",
     "erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order.make_subcontracting_receipt":"generate_item.utils.subcontracting_order.custom_make_subcontracting_receipt",
-    "erpnext.controllers.subcontracting_controller.make_rm_stock_entry":"generate_item.utils.subcontracting_order.custom_make_rm_stock_entry"
+    "erpnext.controllers.subcontracting_controller.make_rm_stock_entry":"generate_item.utils.subcontracting_order.custom_make_rm_stock_entry",
+    # Carry Branch from Work Order to the Stock Entry it creates
+    "erpnext.manufacturing.doctype.work_order.work_order.make_stock_entry": "generate_item.utils.stock_entry.make_stock_entry_from_work_order",
 }
 
 permission_query_conditions = {
@@ -483,7 +508,8 @@ permission_query_conditions = {
 
 has_permission = {
     "Modification Task":
-"generate_item.generate_item.modification_task_utils.modification_task_permission.has_permission"
+"generate_item.generate_item.modification_task_utils.modification_task_permission.has_permission",
+    "File": "generate_item.sop_store.file_permission.has_permission",
 }
 
 #

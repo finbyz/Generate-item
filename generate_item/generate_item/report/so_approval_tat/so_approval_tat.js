@@ -261,7 +261,7 @@ frappe.query_reports["SO Approval TAT"] = {
 		const is_pending = !!(pending && pending[fieldname] !== undefined);
 		const val = me._mrb_value(row_data, fieldname);
 		const display = frappe.utils.escape_html(val || "");
-		const empty = `<span style="color:var(--text-muted);">${__("User Entry")}</span>`;
+		const empty = `<span style="color:var(--text-muted);">${fieldname === "mrb_status" ? __("User Select") : __("User Entry")}</span>`;
 		if (is_pending) {
 			return `<span style="display:block; background:var(--alert-bg-warning, var(--bg-yellow, #fef9c3)); color:var(--alert-text-warning, var(--text-on-yellow, #854d0e)); border-left:3px solid var(--yellow-500, #facc15); padding:2px 6px; border-radius:2px; cursor:cell;" title="${__("Unsaved - click Save Changes to apply")}">${display || empty}</span>`;
 		}

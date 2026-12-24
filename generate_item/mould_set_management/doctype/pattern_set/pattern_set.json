@@ -8,26 +8,27 @@
  "engine": "InnoDB",
  "field_order": [
   "section_break_details",
+  "type_of_valve",
+  "class",
+  "type_of_pattern",
+  "core_remark",
+  "column_break_size",
+  "size",
+  "bore",
+  "pattern_length",
+  "disabled",
+  "disable",
+  "section_break_row3",
+  "remark",
+  "section_break_status",
   "naming_series",
   "status",
   "completeness_status",
-  "engineering_status",
-  "type_of_valve",
-  "size",
-  "class",
-  "bore",
-  "column_break_main",
-  "disabled",
-  "disable",
-  "type_of_pattern",
-  "pattern_length",
-  "pattern_shape_name",
-  "pattern_set_name",
-  "column_break_location",
   "current_warehouse",
+  "column_break_main",
+  "pattern_set_name",
+  "engineering_status",
   "current_supplier",
-  "core_remark",
-  "remark",
   "amended_from",
   "section_break_set_info",
   "set_info",
@@ -132,7 +133,10 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Disabled"
+   "label": "Disabled",
+   "description": "Disabled Pattern Sets cannot be selected in any transaction.",
+   "show_description_on_click": 1,
+   "search_index": 1
   },
   {
    "allow_on_submit": 1,
@@ -148,7 +152,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Type of Pattern",
-   "options": "Aluminium\nMix\nWooden",
+   "options": "\nAluminium\nMix\nWooden",
    "reqd": 1
   },
   {
@@ -160,11 +164,6 @@
    "options": "\nShort\nLong"
   },
   {
-   "fieldname": "pattern_shape_name",
-   "fieldtype": "Data",
-   "label": "Pattern Shape Name"
-  },
-  {
    "fieldname": "pattern_set_name",
    "fieldtype": "Data",
    "in_list_view": 1,
@@ -172,10 +171,6 @@
    "label": "Pattern Set Name",
    "no_copy": 1,
    "read_only": 1
-  },
-  {
-   "fieldname": "column_break_location",
-   "fieldtype": "Column Break"
   },
   {
    "allow_on_submit": 1,
@@ -199,8 +194,9 @@
   },
   {
    "fieldname": "core_remark",
-   "fieldtype": "Small Text",
-   "label": "Core Remark"
+   "fieldtype": "Select",
+   "label": "Core Type",
+   "options": "\nFull\nHalf"
   },
   {
    "fieldname": "remark",
@@ -254,6 +250,19 @@
    "fieldtype": "HTML",
    "label": "Transfer History",
    "read_only": 1
+  },
+  {
+   "fieldname": "column_break_size",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "section_break_row3",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "section_break_status",
+   "fieldtype": "Section Break",
+   "label": "Status and Location"
   }
  ],
  "grid_page_length": 50,

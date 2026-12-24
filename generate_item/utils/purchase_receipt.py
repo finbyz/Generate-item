@@ -6,8 +6,18 @@ from frappe import _
 from frappe.model.mapper import get_mapped_doc
 
 
+def fill_item_branch(doc):
+    """Item Branch is mandatory on Purchase Receipt Item. Fill an empty one from the document Branch."""
+    if not doc.get("branch"):
+        return
+    for row in doc.get("items") or []:
+        if not row.get("branch"):
+            row.branch = doc.branch
+
+
 def set_missing_values(source, target):
     target.run_method("set_missing_values")
+    fill_item_branch(target)
     target.run_method("calculate_taxes_and_totals")
     target.run_method("set_use_serial_batch_fields")
 
@@ -319,6 +329,7 @@ def get_po_items(purchase_order):
 
 
 def validate(doc, method):
+    fill_item_branch(doc)
     validate_duplicate_po(doc, method)
     validate_is_return(doc,method)
    

@@ -1717,18 +1717,29 @@ class PurchaseUserDashboard {
 
 	// ------------------------------------------------ Creator drill-down: POs grouped by supplier (Leaderboard)
 	get_supplier_groups(creator) {
+		// `groups` carry the true count and net value per supplier and creator (summed in SQL over
+		// every PO in the period); `rows` only hold the latest POs of each, for the expanded list.
 		const src = (this.last_data && this.last_data.po_supplier_orders) || {};
+		const groups = Array.isArray(src.groups) ? src.groups : [];
 		const rows = Array.isArray(src.rows) ? src.rows : [];
+		const keyOf = (r) => r.supplier || r.supplier_name || __("Not Set");
 		const map = {};
+		groups.forEach((g) => {
+			if (creator && g.owner !== creator) return;
+			const key = keyOf(g);
+			if (!map[key]) {
+				map[key] = { supplier: g.supplier || "", supplier_name: g.supplier_name || key, count: 0, net_value: 0, pos: [] };
+			}
+			map[key].count += Number(g.count || 0);
+			map[key].net_value += Number(g.net_value || 0);
+		});
 		rows.forEach((r) => {
 			if (creator && r.owner !== creator) return;
-			const key = r.supplier || r.supplier_name || __("Not Set");
-			if (!map[key]) {
-				map[key] = { supplier: r.supplier || "", supplier_name: r.supplier_name || key, count: 0, net_value: 0, pos: [] };
-			}
-			map[key].count += 1;
-			map[key].net_value += Number(r.net_value || 0);
-			map[key].pos.push(r);
+			const g = map[keyOf(r)];
+			if (g) g.pos.push(r);
+		});
+		Object.values(map).forEach((g) => {
+			g.pos.sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.name).localeCompare(String(a.name)));
 		});
 		// highest PO value first; PO count breaks ties
 		return Object.values(map).sort((a, b) => b.net_value - a.net_value || b.count - a.count);
@@ -1791,7 +1802,7 @@ class PurchaseUserDashboard {
 							</tbody>
 						</table>
 						<div class="pud-sup-detail-foot">
-							<span>${g.pos.length > shown.length ? __("Showing {0} of {1} POs", [shown.length, g.pos.length]) : __("{0} POs", [g.pos.length])}</span>
+							<span>${g.count > shown.length ? __("Showing {0} of {1} POs", [shown.length, g.count]) : __("{0} POs", [g.count])}</span>
 							<button type="button" class="pud-export-btn pud-list-view-btn" data-supplier-list="${frappe.utils.escape_html(g.supplier)}" data-owner="${owner}">${pud_icon("externalLink")}${__("Open in List View")}</button>
 						</div>
 					</div>
@@ -1858,7 +1869,7 @@ class PurchaseUserDashboard {
 							</tbody>
 						</table>
 						<div class="pud-sup-detail-foot">
-							<span>${g.pos.length > shown.length ? __("Showing {0} of {1} POs", [shown.length, g.pos.length]) : __("{0} POs", [g.pos.length])}</span>
+							<span>${g.count > shown.length ? __("Showing {0} of {1} POs", [shown.length, g.count]) : __("{0} POs", [g.count])}</span>
 							<button type="button" class="pud-export-btn pud-list-view-btn" data-supplier-list="${i}">${pud_icon("externalLink")}${__("Open in List View")}</button>
 						</div>
 					</div>

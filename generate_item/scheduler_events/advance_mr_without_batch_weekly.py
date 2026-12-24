@@ -4,40 +4,60 @@ import frappe
 
 
 # ------------------------------------------------------------------
-# Name of the Email Group (Setup > Email > Email Group) that holds the
-# recipient list for this report. Manage members from the UI — no code
-# change or deploy needed when recipients change.
+# Recipients are NOT hard-coded. They come from Report Email Master
+# (Desk > Generate Item > Report Email Master):
+#   - the Master whose Source is Dashboard and Page Name is
+#     "pending-advance-mate" (document name "Dashboard-pending-advance-mate"),
+#   - and the Group records listed in that Master's Email Group table.
+#     Each Group's Receipts are the To users and its CC table the CC users.
+# Add or remove users in the Group records; no code change or deploy needed.
 # ------------------------------------------------------------------
-RECIPIENT_EMAIL_GROUP = "Advance MR Without Batch Alert"
+MASTER_SOURCE_TYPE = "Dashboard"
+MASTER_SOURCE_NAME = "pending-advance-mate"
+NO_RECIPIENTS_TITLE = "Advance MR Weekly Report: no recipients"
 
 
 def get_recipients():
-    """Fetch recipient emails from the configured Email Group (Setup > Email
-    > Email Group), instead of a hardcoded address.
+    """Resolve To and CC from the Report Email Master for this report.
 
-    Only active (non-unsubscribed) members are returned. If the Email Group
-    itself doesn't exist yet, this returns an empty list (and the caller
-    logs + skips the send) rather than raising, so a missing/renamed group
-    fails soft instead of breaking the scheduler.
+    Returns {"to": [...], "cc": [...], "reason": <text when "to" is empty>}.
+    Disabled users and users without an email are skipped, an address that is
+    in both To and CC stays in To only (rules of Report Email Master).
     """
-    if not frappe.db.exists("Email Group", RECIPIENT_EMAIL_GROUP):
-        frappe.logger().warning(
-            f"Email Group '{RECIPIENT_EMAIL_GROUP}' does not exist. "
-            f"Create it under Setup > Email > Email Group and add members."
-        )
-        return []
-
-    return frappe.get_all(
-        "Email Group Member",
-        filters={"email_group": RECIPIENT_EMAIL_GROUP, "unsubscribed": 0},
-        pluck="email",
+    from generate_item.utils.report_email_scheduler import get_report_email_master_config
+    from generate_item.generate_item.doctype.report_email_master.report_email_master import (
+        get_resolved_recipients,
     )
+
+    master = get_report_email_master_config(MASTER_SOURCE_TYPE, MASTER_SOURCE_NAME)
+    if not master:
+        return {
+            "to": [],
+            "cc": [],
+            "reason": (
+                f"No Report Email Master found with Source '{MASTER_SOURCE_TYPE}' and "
+                f"Page Name '{MASTER_SOURCE_NAME}'. Create it under Generate Item > "
+                f"Report Email Master (type Master) and add at least one Group."
+            ),
+        }
+
+    res = get_resolved_recipients(master.name)
+    to_list = res.get("to") or []
+    cc_list = res.get("cc") or []
+    reason = ""
+    if not to_list:
+        reason = (
+            f"Report Email Master '{master.name}' has no valid To recipient. Check that its "
+            f"Group records have enabled users with an email address in Receipts."
+        )
+    return {"to": to_list, "cc": cc_list, "reason": reason}
 
 
 def process_advance_mr_without_batch():
     """
     Weekly scheduled job to find Advance MRs with items missing batch numbers
-    and send ONE consolidated email to the members of RECIPIENT_EMAIL_GROUP.
+    and send ONE consolidated email to the To and CC users of the Report Email
+    Master for the 'pending-advance-mate' dashboard.
     """
 
     # Get all Advance MRs that are not cancelled
@@ -85,40 +105,50 @@ def process_advance_mr_without_batch():
         )
         return
 
-    recipients = get_recipients()
+    rec = get_recipients()
+    to_list = rec["to"]
+    cc_list = rec["cc"]
 
-    if not recipients:
-        frappe.logger().warning(
-            f"No recipients found in Email Group '{RECIPIENT_EMAIL_GROUP}'; "
-            f"skipping send even though {len(all_items_without_batch)} items "
-            f"without batch were found."
+    if not to_list:
+        # Visible failure: an Error Log entry, not only a line in the log file.
+        frappe.log_error(
+            title=NO_RECIPIENTS_TITLE,
+            message=(
+                f"{rec['reason']}\n\n"
+                f"{len(all_items_without_batch)} items without batch from "
+                f"{total_mrs_processed} Material Requests were found, "
+                f"but the weekly email was not sent."
+            ),
         )
         return
 
     try:
         send_notification_email(
-            recipients=recipients,
-            items_data=all_items_without_batch
+            recipients=to_list,
+            items_data=all_items_without_batch,
+            cc=cc_list,
         )
 
         frappe.logger().info(
-            f"Consolidated email sent to {', '.join(recipients)} "
+            f"Consolidated email sent to {', '.join(to_list)} "
+            f"(CC: {', '.join(cc_list) or 'none'}) "
             f"({len(all_items_without_batch)} items from {total_mrs_processed} MRs)"
         )
     except Exception as e:
 
         frappe.log_error(
-            message=f"Failed to send email to {', '.join(recipients)}: {str(e)}",
+            message=f"Failed to send email to {', '.join(to_list)}: {str(e)}",
             title="Advance MR Weekly Report Error"
         )
 
 
-def send_notification_email(recipients, items_data):
+def send_notification_email(recipients, items_data, cc=None):
     """
     Send ONE formatted consolidated email with a table of items missing batch numbers.
     Columns: Sr No, Material Request Name, Transaction Date, Item Code, Qty
 
-    recipients: list of email addresses (from the Email Group).
+    recipients: list of To email addresses (from Report Email Master).
+    cc: list of CC email addresses (from Report Email Master), optional.
     """
 
     # Build table rows
@@ -210,6 +240,7 @@ def send_notification_email(recipients, items_data):
 
     frappe.sendmail(
         recipients=recipients,
+        cc=cc or [],
         subject=(
             f"Weekly Report: Advance Material Request Items Without Batch - "
             f"{frappe.utils.now_datetime().strftime('%Y-%m-%d')}"

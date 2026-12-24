@@ -2636,4 +2636,303 @@ frappe.ui.form.on('Sales Order Item', {
     }
 });
 
+// Retention Percentage: numbers only (no % sign), because SO Approval TAT multiplies by it.
+frappe.ui.form.on('Sales Order', {
+    retention_percentage(frm) {
+        const raw = String(frm.doc.retention_percentage || '');
+        if (!raw) return;
+        const cleaned = raw.replace(/[^0-9.]/g, '').replace(/^(\d*\.\d*)\..*$/, '$1');
+        if (cleaned !== raw.trim()) {
+            frappe.show_alert({ message: __('Retention Percentage: enter only a number (no % sign).'), indicator: 'orange' });
+            frm.set_value('retention_percentage', cleaned);
+        }
+    },
+    validate(frm) {
+        const v = String(frm.doc.retention_percentage || '').trim();
+        if (v && (!/^\d+(\.\d+)?$/.test(v) || parseFloat(v) > 100)) {
+            frappe.throw(__('Retention Percentage must be a number between 0 and 100 without the % sign.'));
+        }
+    }
+});
 
+// ---------------------------------------------------------------------------
+// Commercial tab: fixed label/value table (child doctype "Commercial").
+// Label = read-only Select, Value = optional. Rows are auto-added and cannot be
+// added or deleted by the user. Every row is a plain Data value, and every row
+// is always shown. The old individual fields are left untouched.
+// ---------------------------------------------------------------------------
+const COMMERCIAL_LABELS = [
+    "Price Basis", "Validity", "Transit Insurance", "TPI Agency Charges",
+    "Legal Requirement", "Bank Charges", "Packing and Forwarding",
+    "Painting Specification", "Drawing Approval-QAP", "API Monogram", "E-Way Bill",
+    "MRB Documents Required", "Retention Percentage",
+    "ABG Required", "ABG Percentage", "PBG Required", "PBG Percentage", "Mode of Dispatch", "Freight Charges", "Delivery",
+    "Inspection", "Test Certificate", "Liquidate Damage", "Packing Type", "QSL No.",
+    "Manufacturing Clearance", "CE Marking", "Repeat Order Ref."
+];
+// Payment Terms and Bank Guaranty stay as normal Sales Order fields, not in this table.
+const COMMERCIAL_EXCLUDED = ["Payment Terms", "Bank Guaranty"];
+
+function commercial_inject_style() {
+    if (document.getElementById("commercial-grid-style")) return;
+    const style = document.createElement("style");
+    style.id = "commercial-grid-style";
+    // visibility (not display) for the checkbox keeps the column widths, so labels are not clipped.
+    style.textContent = `
+        [data-fieldname="commercial"] .grid-footer,
+        [data-fieldname="commercial"] .grid-add-row,
+        [data-fieldname="commercial"] .grid-remove-rows,
+        [data-fieldname="commercial"] .grid-remove-all-rows { display: none !important; }
+        [data-fieldname="commercial"] .grid-row-check,
+        [data-fieldname="commercial"] .grid-heading-row .row-check { visibility: hidden; pointer-events: none; }
+    `;
+    document.head.appendChild(style);
+}
+
+function commercial_sync_rows(frm) {
+    if (frm.doc.docstatus !== 0) return false;
+    let rows = (frm.doc.commercial || []).slice();
+    let changed = false;
+
+    // Remove rows of excluded labels (left over from earlier drafts).
+    const stale = rows.filter((r) => COMMERCIAL_EXCLUDED.includes(r.label));
+    if (stale.length) {
+        stale.forEach((r) => { if (locals[r.doctype]) delete locals[r.doctype][r.name]; });
+        rows = rows.filter((r) => !COMMERCIAL_EXCLUDED.includes(r.label));
+        changed = true;
+    }
+    frm.doc.commercial = rows;
+
+    // Add any missing rows.
+    COMMERCIAL_LABELS.forEach((label) => {
+        if (!(frm.doc.commercial || []).find((r) => r.label === label)) {
+            frm.add_child("commercial", { label: label });
+            changed = true;
+        }
+    });
+
+    // Keep the order of COMMERCIAL_LABELS and renumber.
+    const order = (r) => {
+        const i = COMMERCIAL_LABELS.indexOf(r.label);
+        return i === -1 ? 999 : i;
+    };
+    frm.doc.commercial = (frm.doc.commercial || []).slice().sort((a, b) => order(a) - order(b));
+    frm.doc.commercial.forEach((r, i) => { r.idx = i + 1; });
+
+    if (changed) {
+        frm.refresh_field("commercial");
+        if (!frm.is_new()) frm.dirty();
+    }
+    return changed;
+}
+
+function commercial_refresh_ui(frm) {
+    commercial_inject_style();
+    const grid = frm.fields_dict.commercial && frm.fields_dict.commercial.grid;
+    if (grid) {
+        grid.cannot_add_rows = true;
+        grid.cannot_delete_rows = true;
+    }
+    frm.set_df_property("commercial", "cannot_add_rows", 1);
+    frm.set_df_property("commercial", "cannot_delete_rows", 1);
+}
+
+frappe.ui.form.on("Sales Order", {
+    onload(frm) {
+        commercial_sync_rows(frm);
+    },
+    refresh(frm) {
+        commercial_sync_rows(frm);
+        commercial_refresh_ui(frm);
+        // The grid may finish rendering after refresh, so apply once more.
+        setTimeout(() => commercial_refresh_ui(frm), 300);
+    },
+    validate(frm) {
+        (frm.doc.commercial || []).forEach((row) => {
+            if (row.label === "Retention Percentage") {
+                const v = String(row.value || "").trim();
+                if (v && (!/^\d+(\.\d+)?$/.test(v) || parseFloat(v) > 100)) {
+                    frappe.throw(__("Retention Percentage must be a number between 0 and 100 without the % sign."));
+                }
+            }
+        });
+    }
+});
+
+frappe.ui.form.on("Commercial", {
+    value(frm, cdt, cdn) {
+        const row = locals[cdt][cdn];
+        if (row && ["ABG Required", "PBG Required"].includes(row.label)) {
+            // Bank guarantee Required rows take Yes or No only.
+            const v = String(row.value || "").trim().toLowerCase();
+            if (v && v !== "yes" && v !== "no") {
+                frappe.show_alert({ message: __("{0}: enter Yes or No.", [row.label]), indicator: "orange" });
+                frappe.model.set_value(cdt, cdn, "value", "");
+            } else if (v) {
+                const norm = v === "yes" ? "Yes" : "No";
+                if (row.value !== norm) frappe.model.set_value(cdt, cdn, "value", norm);
+            }
+        }
+        if (row && ["ABG Percentage", "PBG Percentage"].includes(row.label)) {
+            // Same rule as Retention Percentage: numbers only, no % sign.
+            const raw = String(row.value || "");
+            const cleaned = raw.replace(/[^0-9.]/g, "").replace(/^(\d*\.\d*)\..*$/, "$1");
+            if (raw && cleaned !== raw.trim()) {
+                frappe.show_alert({ message: __("{0}: enter only a number (no % sign).", [row.label]), indicator: "orange" });
+                frappe.model.set_value(cdt, cdn, "value", cleaned);
+            }
+        }
+        if (row && row.label === "Retention Percentage") {
+            // Same rule as the old Retention Percentage field: numbers only, no % sign.
+            const raw = String(row.value || "");
+            if (raw) {
+                const cleaned = raw.replace(/[^0-9.]/g, "").replace(/^(\d*\.\d*)\..*$/, "$1");
+                if (cleaned !== raw.trim()) {
+                    frappe.show_alert({ message: __("Retention Percentage: enter only a number (no % sign)."), indicator: "orange" });
+                    frappe.model.set_value(cdt, cdn, "value", cleaned);
+                }
+            }
+        }
+    }
+});
+
+// Bank Guarantee tables: rows are created by the system from the ABG / PBG commercial terms.
+frappe.ui.form.on("Sales Order", {
+    refresh(frm) {
+        ["bank_guarantee", "bg_status_history"].forEach((fn) => {
+            const grid = frm.fields_dict[fn] && frm.fields_dict[fn].grid;
+            if (grid) { grid.cannot_add_rows = true; grid.cannot_delete_rows = true; }
+        });
+    }
+});
+
+// Finance updates the Bank Guarantee through a button, because Finance has no write permission on Sales Order.
+frappe.ui.form.on("Sales Order", {
+    refresh(frm) {
+        const grid = frm.fields_dict.bank_guarantee && frm.fields_dict.bank_guarantee.grid;
+        if (grid) {
+            grid.update_docfield_property("bg_status", "read_only", 1);
+            grid.update_docfield_property("bg_valid_till", "read_only", 1);
+        }
+        const rows = frm.doc.bank_guarantee || [];
+        const is_finance = ["Accounts User", "Accounts Manager", "System Manager"].some((r) => frappe.user.has_role(r));
+        if (frm.doc.docstatus !== 1 || !rows.length || !is_finance) return;
+        frm.add_custom_button(__("Update Bank Guarantee"), () => {
+            const by_type = {};
+            rows.forEach((r) => { by_type[r.bg_type] = r; });
+            const fill = (d) => {
+                const r = by_type[d.get_value("bg_type")];
+                if (!r) return;
+                d.set_value("bg_status", r.below_threshold ? "" : (r.bg_status || "Form Pending"));
+                d.set_value("bg_valid_till", r.bg_valid_till || "");
+                d.set_value("payment_received", r.payment_received ? 1 : 0);
+                d.set_value("below", r.below_threshold ? 1 : 0);
+            };
+            const d = new frappe.ui.Dialog({
+                title: __("Update Bank Guarantee"),
+                fields: [
+                    { fieldname: "bg_type", label: __("BG Type"), fieldtype: "Select", options: Object.keys(by_type).join("\n"),
+                      default: rows[0].bg_type, reqd: 1, change() { fill(d); } },
+                    { fieldname: "below", fieldtype: "Check", hidden: 1 },
+                    { fieldname: "below_note", fieldtype: "HTML", depends_on: "eval:doc.below",
+                      options: "<p class='text-muted'>" + __("BG amount is below 25,000. The BG process is not carried out; only Payment Received can be updated.") + "</p>" },
+                    { fieldname: "bg_status", label: __("BG Status"), fieldtype: "Select", options: "\nForm Pending\nForm Send\nBG Approved", depends_on: "eval:!doc.below" },
+                    { fieldname: "bg_valid_till", label: __("BG Valid Till"), fieldtype: "Date", depends_on: "eval:!doc.below" },
+                    { fieldname: "payment_received", label: __("Payment Received"), fieldtype: "Check" },
+                ],
+                primary_action_label: __("Update"),
+                primary_action(values) {
+                    const args = { sales_order: frm.doc.name, bg_type: values.bg_type, payment_received: values.payment_received ? 1 : 0 };
+                    if (!values.below) {
+                        if (!values.bg_status) { frappe.msgprint(__("Select BG Status.")); return; }
+                        Object.assign(args, { bg_status: values.bg_status, bg_valid_till: values.bg_valid_till });
+                    }
+                    frappe.call({
+                        method: "generate_item.utils.bank_guarantee.update_bank_guarantee", args, freeze: true,
+                        callback() { d.hide(); frm.reload_doc(); },
+                    });
+                },
+            });
+            d.show();
+            fill(d);
+        }, __("Bank Guarantee"));
+    }
+});
+
+// Manufacturing clearance: fixed GAD and QAP rows, added on a draft, cannot be added or deleted.
+frappe.ui.form.on("Sales Order", {
+    onload(frm) { clearance_sync_rows(frm); },
+    refresh(frm) {
+        clearance_sync_rows(frm);
+        const grid = frm.fields_dict.doc_clearance && frm.fields_dict.doc_clearance.grid;
+        if (grid) { grid.cannot_add_rows = true; grid.cannot_delete_rows = true; }
+    }
+});
+function clearance_sync_rows(frm) {
+    if (frm.doc.docstatus !== 0) return;
+    let changed = false;
+    ["GAD", "QAP"].forEach((t) => {
+        if (!(frm.doc.doc_clearance || []).find((r) => r.doc_type === t)) {
+            frm.add_child("doc_clearance", { doc_type: t, approval_required: "No" });
+            changed = true;
+        }
+    });
+    if (changed) { frm.refresh_field("doc_clearance"); if (!frm.is_new()) frm.dirty(); }
+}
+
+// Follow-up contacts after approval: the workflow keeps an approved order read-only for Sales,
+// so Sales updates the contacts through this button.
+frappe.ui.form.on("Sales Order", {
+    refresh(frm) {
+        const is_sales = ["Sales User", "Sales Manager", "System Manager"].some((r) => frappe.user.has_role(r));
+        if (frm.doc.docstatus !== 1 || !is_sales) return;
+        frm.add_custom_button(__("Update Follow-up Contacts"), () => {
+            const d = new frappe.ui.Dialog({
+                title: __("Update Follow-up Contacts"),
+                size: "extra-large",
+                fields: [{
+                    fieldname: "contacts", fieldtype: "Table", label: __("Follow-up Responsible Persons"),
+                    cannot_add_rows: false, in_place_edit: true,
+                    data: (frm.doc.follow_up_contacts || []).map((r) => ({
+                        transaction_type: r.transaction_type, person_name: r.person_name,
+                        contact_no: r.contact_no, email_address: r.email_address,
+                    })),
+                    fields: [
+                        { fieldname: "transaction_type", label: __("Transaction Type"), fieldtype: "Select", in_list_view: 1, reqd: 1,
+                          options: "\nPBG / ABG\nDrawing Approval\nQAP Approval\nMRB Document\nPayment" },
+                        { fieldname: "person_name", label: __("Person Name"), fieldtype: "Data", in_list_view: 1, reqd: 1 },
+                        { fieldname: "contact_no", label: __("Contact No"), fieldtype: "Data", in_list_view: 1 },
+                        { fieldname: "email_address", label: __("Email Address"), fieldtype: "Data", options: "Email", in_list_view: 1 },
+                    ],
+                }],
+                primary_action_label: __("Update"),
+                primary_action(values) {
+                    frappe.call({
+                        method: "generate_item.utils.follow_up_contacts.update_follow_up_contacts",
+                        args: { sales_order: frm.doc.name, contacts: values.contacts || [] }, freeze: true,
+                        callback() { d.hide(); frm.reload_doc(); frappe.show_alert({ message: __("Follow-up contacts updated"), indicator: "green" }); },
+                    });
+                },
+            });
+            d.show();
+        });
+    }
+});
+
+
+// Free item lines never take a price: whatever the price list or a pricing rule fetches is cleared,
+// so the row keeps rate 0 and does not add to the order total.
+function zero_free_item_price(frm, cdt, cdn) {
+    const row = locals[cdt][cdn];
+    if (!row || !row.is_free_item) return;
+    ["price_list_rate", "rate", "discount_percentage", "discount_amount"].forEach((f) => {
+        if (flt(row[f])) frappe.model.set_value(cdt, cdn, f, 0);
+    });
+}
+
+frappe.ui.form.on("Sales Order Item", {
+    is_free_item: zero_free_item_price,
+    item_code(frm, cdt, cdn) { setTimeout(() => zero_free_item_price(frm, cdt, cdn), 800); },
+    price_list_rate: zero_free_item_price,
+    rate: zero_free_item_price,
+});

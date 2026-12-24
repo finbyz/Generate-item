@@ -1088,42 +1088,72 @@ def _get_po_supplier_orders(
     users: list[str],
     from_date: str | None,
     to_date: str | None,
-    limit: int = 3000,
+    per_group_limit: int = 25,
 ) -> dict[str, Any]:
-    """Submitted Purchase Orders with supplier and creator, for the supplier-wise drill-down.
+    """Submitted Purchase Orders per supplier and creator, for the supplier-wise drill-down.
 
-    The page groups these rows by supplier (optionally for one creator) and expands a
-    supplier to list its Purchase Orders.
+    `groups` holds the true PO count and net value for every supplier and creator, summed in SQL
+    over all Purchase Orders in the period (no row cap, so totals always match the Total PO Value
+    card). `rows` holds only the latest `per_group_limit` Purchase Orders of each supplier and
+    creator, enough to list when a supplier is expanded.
     """
     if not _doctype_exists("Purchase Order") or not frappe.has_permission("Purchase Order", "read"):
-        return {"rows": [], "truncated": False}
+        return {"groups": [], "rows": [], "truncated": False}
 
     where_sql, params = _build_sql_where("po", "transaction_date", from_date, to_date, users, branch_filter)
     wf_sel = "COALESCE(po.workflow_state, '')" if _has_field("Purchase Order", "workflow_state") else "''"
+    supplier_sel = "COALESCE(po.supplier, '')"
+    supplier_name_sel = "COALESCE(NULLIF(po.supplier_name, ''), po.supplier, '')"
 
     try:
-        rows = frappe.db.sql(f"""
+        groups = frappe.db.sql(f"""
             SELECT
-                po.name,
-                po.transaction_date,
-                COALESCE(po.supplier, '') AS supplier,
-                COALESCE(NULLIF(po.supplier_name, ''), po.supplier, '') AS supplier_name,
-                po.owner,
-                COALESCE(po.base_net_total, 0) AS net_value,
-                COALESCE(po.status, '') AS status,
-                {wf_sel} AS workflow_state
+                {supplier_sel} AS supplier,
+                {supplier_name_sel} AS supplier_name,
+                po.owner AS owner,
+                COUNT(po.name) AS po_count,
+                COALESCE(SUM(po.base_net_total), 0) AS net_value
             FROM `tabPurchase Order` po
             WHERE {where_sql}
-            ORDER BY po.transaction_date DESC, po.name DESC
-            LIMIT {cint(limit) + 1}
+            GROUP BY {supplier_sel}, {supplier_name_sel}, po.owner
+        """, params, as_dict=True)
+
+        rows = frappe.db.sql(f"""
+            SELECT * FROM (
+                SELECT
+                    po.name,
+                    po.transaction_date,
+                    {supplier_sel} AS supplier,
+                    {supplier_name_sel} AS supplier_name,
+                    po.owner,
+                    COALESCE(po.base_net_total, 0) AS net_value,
+                    COALESCE(po.status, '') AS status,
+                    {wf_sel} AS workflow_state,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY {supplier_sel}, po.owner
+                        ORDER BY po.transaction_date DESC, po.name DESC
+                    ) AS rn
+                FROM `tabPurchase Order` po
+                WHERE {where_sql}
+            ) t
+            WHERE t.rn <= {cint(per_group_limit)}
+            ORDER BY t.transaction_date DESC, t.name DESC
         """, params, as_dict=True)
     except Exception:
-        rows = []
-
-    truncated = len(rows) > cint(limit)
-    rows = rows[: cint(limit)]
+        frappe.log_error(title="Purchase User Dashboard: supplier-wise orders")
+        return {"groups": [], "rows": [], "truncated": False}
 
     return {
+        "groups": [
+            {
+                "supplier": g.get("supplier") or "",
+                "supplier_name": g.get("supplier_name") or g.get("supplier") or "",
+                "owner": g.get("owner") or "",
+                "count": cint(g.get("po_count")),
+                "net_value": round(flt(g.get("net_value")), 2),
+            }
+            for g in groups
+        ],
         "rows": [
             {
                 "name": r.get("name"),
@@ -1137,7 +1167,7 @@ def _get_po_supplier_orders(
             }
             for r in rows
         ],
-        "truncated": truncated,
+        "truncated": False,
     }
 
 
@@ -1857,8 +1887,8 @@ def _get_pr_pending_card(
         Purchase Order Item.stock_qty - SUM(submitted Purchase Receipt Item.stock_qty) > 0
     (same rule as generate_item.utils.purchase_receipt.calculate_pending_qty). Stock UOM is used
     because many lines are bought in Kg but stocked in Millimeter.
-    Total Qty: Purchase Order Item.stock_qty (ordered qty in Stock UOM) of those pending lines,
-    split per Stock UOM (qty_by_uom). Not reduced by what is already received.
+    Total Qty: qty still to receive, Purchase Order Item.stock_qty minus submitted Purchase Receipt
+    Item.stock_qty (Stock UOM), split per Stock UOM (qty_by_uom).
     Child linkage: Purchase Receipt Item.purchase_order_item = Purchase Order Item.name
     """
     doctype = "Purchase Order"
@@ -1892,7 +1922,7 @@ def _get_pr_pending_card(
     item_sql = f"""
         SELECT
             COUNT(poi.name) AS line_item_cnt,
-            COALESCE(SUM(poi.stock_qty), 0) AS total_qty,
+            COALESCE(SUM({PO_PENDING_STOCK_QTY}), 0) AS total_qty,
             COALESCE(SUM(CASE WHEN poi.stock_qty > 0
                 THEN {PO_PENDING_STOCK_QTY} / poi.stock_qty * COALESCE(poi.base_net_amount, 0) ELSE 0 END), 0) AS total_amount
         FROM `tabPurchase Order Item` poi
@@ -1901,7 +1931,7 @@ def _get_pr_pending_card(
     """
     item_res = frappe.db.sql(item_sql, params, as_dict=True)
     qty_by_uom = _qty_by_uom(f"""
-        SELECT poi.stock_uom AS uom, SUM(poi.stock_qty) AS qty
+        SELECT poi.stock_uom AS uom, SUM({PO_PENDING_STOCK_QTY}) AS qty
         FROM `tabPurchase Order Item` poi
         INNER JOIN `tabPurchase Order` po ON po.name = poi.parent AND poi.parenttype = 'Purchase Order'
         WHERE {where_sql} AND {PO_PENDING_COND}

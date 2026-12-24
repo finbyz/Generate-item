@@ -819,6 +819,9 @@ class ProductionPlan(_ProductionPlan):
 
         Logic mirrors the earlier custom SO item computation:
         remaining_qty = (SO qty in stock UOM) - SUM(planned_qty from other plans for same SO line)
+
+        Plans are matched by Sales Order line only, not by item_code: an Order
+        Modification can change the item on the line while older plans keep the old item.
         """
         try:
             if not getattr(self, "po_items", None):
@@ -833,7 +836,7 @@ class ProductionPlan(_ProductionPlan):
             soi_rows = frappe.get_all(
                 "Sales Order Item",
                 filters={"name": ("in", soi_names)},
-                fields=["name", "parent", "item_code", "qty", "conversion_factor"],
+                fields=["name", "parent", "item_code", "qty", "conversion_factor", "delivered_qty"],
             )
             soi_by_name = {r["name"]: r for r in soi_rows}
 
@@ -850,25 +853,15 @@ class ProductionPlan(_ProductionPlan):
                 original_pending_qty = flt(soi.get("qty") or 0)
                 stock_pending_qty = original_pending_qty * flt(soi.get("conversion_factor") or 1)
 
+                # Qty already planned in other plans or already made as Work Orders
                 try:
-                    previous_planned_qty = frappe.db.sql(
-                        """
-                        SELECT SUM(ppi.planned_qty) as total_planned
-                        FROM `tabProduction Plan Item` ppi
-                        INNER JOIN `tabProduction Plan` pp ON ppi.parent = pp.name
-                        INNER JOIN `tabProduction Plan Sales Order` pps ON pp.name = pps.parent
-                        WHERE pps.sales_order = %s
-                        AND ppi.item_code = %s
-                        AND ppi.sales_order_item = %s
-                        AND pp.docstatus IN (0, 1)
-                        AND pp.name != %s
-                        """,
-                        (soi.get("parent"), soi.get("item_code"), soi_name, self.name or ""),
-                        as_dict=True,
-                    )
-                    total_planned = flt(previous_planned_qty[0].total_planned) if previous_planned_qty else 0
+                    from generate_item.utils.production_plan import _get_qty_planned_in_other_plans
+
+                    total_planned = _get_qty_planned_in_other_plans(self.name or "", [soi_name]).get(soi_name, 0)
                 except Exception:
                     total_planned = 0
+                # Delivered qty is also done, as in Get Items
+                total_planned = max(flt(total_planned), flt(soi.get("delivered_qty")) * flt(soi.get("conversion_factor") or 1))
 
                 remaining_qty = stock_pending_qty - total_planned
                 if remaining_qty < 0:
