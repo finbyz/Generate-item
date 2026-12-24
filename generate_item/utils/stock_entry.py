@@ -4,6 +4,8 @@ def before_insert(doc, method):
     """Set custom fields for stock entry and its items from work order when creating from work order"""
     if not doc.work_order:
         return
+
+    set_branch_from_work_order(doc)
     
     try:
         work_order = frappe.get_doc("Work Order", doc.work_order)
@@ -276,3 +278,44 @@ def before_cancel_stock_entry(doc, method=None):
         title="Serial Numbers Unlinked",
         indicator="orange",
     )
+
+def set_branch_from_work_order(doc):
+    """Copy Branch from the Work Order to the Stock Entry header and to item rows with no Branch.
+    Works on a Document or on the dict returned by make_stock_entry."""
+    if not doc.get("work_order"):
+        return
+
+    branch = frappe.db.get_value("Work Order", doc.get("work_order"), "branch")
+    if not branch:
+        return
+
+    if not doc.get("branch"):
+        doc.update({"branch": branch}) if isinstance(doc, dict) else setattr(doc, "branch", branch)
+
+    for item in doc.get("items") or []:
+        if not item.get("branch"):
+            item.update({"branch": branch}) if isinstance(item, dict) else setattr(item, "branch", branch)
+
+
+@frappe.whitelist()
+def make_stock_entry_from_work_order(
+    work_order_id: str,
+    purpose: str,
+    qty: float | None = None,
+    target_warehouse: str | None = None,
+    is_additional_transfer_entry: bool = False,
+    source_stock_entry: str | None = None,
+):
+    """Override of erpnext work_order.make_stock_entry: also carries Branch from the Work Order."""
+    from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
+
+    stock_entry = make_stock_entry(
+        work_order_id,
+        purpose,
+        qty=qty,
+        target_warehouse=target_warehouse,
+        is_additional_transfer_entry=is_additional_transfer_entry,
+        source_stock_entry=source_stock_entry,
+    )
+    set_branch_from_work_order(stock_entry)
+    return stock_entry

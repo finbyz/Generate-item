@@ -191,6 +191,10 @@ after_migrate = [
 # override_doctype_class = {
 # 	"ToDo": "custom_app.overrides.CustomToDo"
 # }
+extend_doctype_class = {
+    "File": "generate_item.sop_store.file.SOPFileDownload",
+}
+
 override_doctype_class = {
     "Item": "generate_item.overrides.custom_item.CustomItem",
     "BOM": "generate_item.overrides.custombom.CustomBOM",
@@ -491,7 +495,9 @@ override_whitelisted_methods = {
     "erpnext.controllers.stock_controller.make_quality_inspections": "generate_item.utils.purchase_receipt.make_quality_inspections",
     "erpnext.buying.doctype.purchase_order.purchase_order.make_subcontracting_order":"generate_item.utils.purchase_order.custom_make_subcontracting_order",
     "erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order.make_subcontracting_receipt":"generate_item.utils.subcontracting_order.custom_make_subcontracting_receipt",
-    "erpnext.controllers.subcontracting_controller.make_rm_stock_entry":"generate_item.utils.subcontracting_order.custom_make_rm_stock_entry"
+    "erpnext.controllers.subcontracting_controller.make_rm_stock_entry":"generate_item.utils.subcontracting_order.custom_make_rm_stock_entry",
+    # Carry Branch from Work Order to the Stock Entry it creates
+    "erpnext.manufacturing.doctype.work_order.work_order.make_stock_entry": "generate_item.utils.stock_entry.make_stock_entry_from_work_order",
 }
 
 permission_query_conditions = {
@@ -502,7 +508,8 @@ permission_query_conditions = {
 
 has_permission = {
     "Modification Task":
-"generate_item.generate_item.modification_task_utils.modification_task_permission.has_permission"
+"generate_item.generate_item.modification_task_utils.modification_task_permission.has_permission",
+    "File": "generate_item.sop_store.file_permission.has_permission",
 }
 
 #
