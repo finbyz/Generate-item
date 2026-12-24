@@ -6,11 +6,16 @@
  "engine": "InnoDB",
  "field_order": [
   "sop_title",
+  "revision_no",
+  "sop_file",
   "column_break_1",
   "department",
-  "sop_file",
+  "revised_on",
+  "revision_reason",
   "section_break_viewer",
-  "viewer"
+  "viewer",
+  "section_break_history",
+  "revisions"
  ],
  "fields": [
   {
@@ -18,6 +23,24 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Title",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "revision_no",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Revision No",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "description": "Source document. Visible to System Managers only.",
+   "fieldname": "sop_file",
+   "fieldtype": "Link",
+   "label": "SOP File",
+   "options": "SOP File",
+   "permlevel": 1,
    "reqd": 1
   },
   {
@@ -34,13 +57,20 @@
    "options": "Department"
   },
   {
-   "description": "Source document. Visible to System Managers only.",
-   "fieldname": "sop_file",
-   "fieldtype": "Link",
-   "label": "SOP File",
-   "options": "SOP File",
-   "permlevel": 1,
-   "reqd": 1
+   "fieldname": "revised_on",
+   "fieldtype": "Date",
+   "label": "Revised On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:!doc.__islocal",
+   "description": "Required when you change the SOP File.",
+   "fieldname": "revision_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason for Revision",
+   "no_copy": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "section_break_viewer",
@@ -50,11 +80,27 @@
    "fieldname": "viewer",
    "fieldtype": "HTML",
    "label": "Viewer"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_break_history",
+   "fieldtype": "Section Break",
+   "label": "Revision History",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "revisions",
+   "fieldtype": "Table",
+   "label": "Revisions",
+   "no_copy": 1,
+   "options": "SOP Revision",
+   "permlevel": 1,
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-16 11:20:00.000000",
+ "modified": "2026-12-24 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "SOP Store",
  "name": "SOP",
@@ -77,6 +123,15 @@
   {
    "read": 1,
    "role": "Desk User"
+  },
+  {
+   "read": 1,
+   "role": "SOP Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "SOP Manager"
   }
  ],
  "search_fields": "sop_title",
@@ -84,5 +139,6 @@
  "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],
- "title_field": "sop_title"
+ "title_field": "sop_title",
+ "track_changes": 1
 }

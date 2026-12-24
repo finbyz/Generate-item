@@ -17,7 +17,6 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import format_datetime, now_datetime
 from werkzeug.wrappers import Response
 
 from generate_item.sop_store.browser import validate_browser
@@ -33,11 +32,10 @@ def get_pages(sop: str) -> list[tuple[float, float]]:
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=100, seconds=10 * 60, ip_based=False, user_based=True)
 def get_page(sop: str, page: int, public_key: str = "") -> Response:
-	"""Return one watermarked page, encrypted for `public_key`, and log who received it."""
+	"""Return one page, encrypted for `public_key`, and log who received it."""
 	path = _get_file_path(sop)
-	watermark = f"{frappe.session.user}  {format_datetime(now_datetime(), 'dd-MM-yyyy HH:mm')}"
 	try:
-		data = _encrypt(render_page(path, int(page), watermark), public_key)
+		data = _encrypt(render_page(path, int(page)), public_key)
 	except IndexError:
 		frappe.throw(_("Page not found"), frappe.DoesNotExistError)
 	_log_view(sop, int(page))
