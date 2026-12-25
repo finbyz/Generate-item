@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from generate_item.utils.commercial_values import apply_commercial_values
 from frappe import _
 
 def execute(filters=None):
@@ -166,6 +167,8 @@ def get_data(filters):
     ]
 
     sales_orders = frappe.get_all("Sales Order", filters=so_conditions, fields=so_fields)
+    # Commercial values come from the `commercial` table, not the old fields
+    apply_commercial_values(sales_orders, {"custom_price_basis": "Price Basis", "custom_mode_of_dispatch": "Mode of Dispatch", "custom_freight_charges": "Freight Charges", "custom_liquidate_damage": "Liquidate Damage", "custom_repeat_order_ref": "Repeat Order Ref."}, name_key="sales_order")
 
     for so in sales_orders:
 

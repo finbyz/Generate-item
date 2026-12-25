@@ -81,7 +81,8 @@ def validate(doc, method):
 def validate_retention_percentage(doc):
     """Retention Percentage must be a plain number (0 to 100), no % sign or text.
     SO Approval TAT multiplies the net total by this value."""
-    value = str(doc.get("retention_percentage") or "").strip()
+    value = next((str(r.value or "").strip() for r in (doc.get("commercial") or [])
+                  if r.label == "Retention Percentage"), "")
     if not value:
         # Not mandatory: the Commercial T&C fields may be left blank
         return

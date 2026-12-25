@@ -31,7 +31,9 @@ SMALL_BG_WAIT_MONTHS = 18
 ROW_SQL = """
 	SELECT bg.name AS row_name, bg.parent AS so, bg.bg_type, bg.bg_percentage, bg.bg_amount, bg.bg_status,
 		bg.bg_valid_till, bg.last_reminder_on, bg.start_notified_on,
-		so.customer, so.status AS so_status, so.mrb_documents_required, so.currency
+		so.customer, so.status AS so_status, (SELECT c.value FROM `tabCommercial` c WHERE c.parent = so.name AND c.parenttype = 'Sales Order'
+			AND c.parentfield = 'commercial' AND c.label = 'MRB Documents Required' LIMIT 1) AS mrb_documents_required,
+		so.currency
 	FROM `tabSO Bank Guarantee` bg
 	INNER JOIN `tabSales Order` so ON so.name = bg.parent
 	WHERE bg.parenttype = 'Sales Order' AND bg.parentfield = 'bank_guarantee' AND so.docstatus = 1
@@ -129,7 +131,7 @@ def pbg_start_alerts():
 	rows = frappe.db.sql(ROW_SQL + " AND bg.bg_type = 'PBG' AND bg.below_threshold = 0 AND bg.start_notified_on IS NULL AND so.status = 'Completed'", as_dict=True)
 	for r in rows:
 		submitted = mrb_submitted_on(r.so)
-		if r.mrb_documents_required == "Yes" and not submitted:
+		if (r.mrb_documents_required or "").strip().lower() == "yes" and not submitted:
 			continue  # waiting for MRB submission
 		note = _(" MRB was submitted on {0}.").format(submitted) if submitted else ""
 		if _send([FINANCE_GROUP], _("Start PBG process: Sales Order {0}").format(r.so),

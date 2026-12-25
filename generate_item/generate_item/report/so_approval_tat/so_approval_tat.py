@@ -4,6 +4,7 @@
 import re
 
 import frappe
+from generate_item.utils.commercial_values import apply_commercial_values
 from frappe import _
 from frappe.utils import add_days, add_months, date_diff, flt, getdate, now_datetime, nowdate, today
 
@@ -83,6 +84,11 @@ def get_data(filters):
 	if not orders:
 		return []
 
+	apply_commercial_values(
+		orders,
+		{"mrb_documents_required": "MRB Documents Required", "retention_percentage": "Retention Percentage"},
+		name_key="sales_order",
+	)
 	names = [d.sales_order for d in orders]
 	sales_persons = get_top_two_sales_persons(names)
 	remarks = get_latest_remarks(names)
@@ -195,7 +201,8 @@ def get_last_invoice_dates(order_names):
 
 def get_final_documents_amount(net_total, retention_percentage, mrb_required):
 	"""Net total x retention % / 100. Only when MRB Documents Required = Yes."""
-	if mrb_required != "Yes":
+	# The Commercial table value is typed text, so ignore case and spaces
+	if str(mrb_required or "").strip().lower() != "yes":
 		return 0
 	percent = flt(str(retention_percentage or "").replace("%", "").strip())
 	return flt(flt(net_total) * percent / 100, 2)
