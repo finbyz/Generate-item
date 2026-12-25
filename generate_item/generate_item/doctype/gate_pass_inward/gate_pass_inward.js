@@ -89,8 +89,8 @@ frappe.ui.form.on("Gate Pass Inward", {
 
                 // ── Step 2: Fetch GPO and populate ───────────────────────────
                 frappe.call({
-                    method        : "frappe.client.get",
-                    args          : { doctype: "Gate Pass Outward", name: gpo },
+                    method        : "generate_item.generate_item.doctype.gate_pass_inward.gate_pass_inward.get_outward_for_inward",
+                    args          : { gate_pass_outward: gpo },
                     freeze        : true,
                     freeze_message: __("Fetching Outward details…"),
 
@@ -128,14 +128,20 @@ frappe.ui.form.on("Gate Pass Inward", {
                             frm._gpo_pending[key] = i.pending_qty || 0;
                         });
 
+                        // Branch Transfer is received at the target branch, into its own warehouse
+                        const is_transfer = outward.purpose === "Branch Transfer" && !!outward.target_branch;
+
                         // ── Header ────────────────────────────────────────────
                         frm.set_value({
+                            // fetch_from is empty for a receiver who cannot read the outward
+                            party_type    : outward.party_type,
+                            remarks       : outward.remarks,
                             party_name    : outward.party_name,
                             date          : outward.date,
                             billing_status: "Without Bill",
                             is_stock_item : outward.is_stock_item,  // mirror flag
-                            branch        : outward.branch,
-                            default_target_warehouse : outward.default_source_warehouse
+                            branch        : is_transfer ? outward.target_branch : outward.branch,
+                            default_target_warehouse : is_transfer ? "" : outward.default_source_warehouse
                         });
 
                         // ── Clear both child tables ───────────────────────────
@@ -153,8 +159,12 @@ frappe.ui.form.on("Gate Pass Inward", {
                                 row.sent_qty          = item.pending_qty || 0;
                                 row.pending_qty       = item.pending_qty || 0;
                                 row.rate              = item.rate || 0;
-                                row.source_warehouse = item.target_warehouse || "";
-                                row.target_warehouse = item.source_warehouse || "" ;
+                                row.source_warehouse = is_transfer ? "" : item.target_warehouse || "";
+                                row.target_warehouse = is_transfer ? "" : item.source_warehouse || "";
+                                if (is_transfer) {
+                                    row.serial_no = item.serial_no || "";
+                                    row.batch_no = item.batch_no || "";
+                                }
                                 row.description = item.description || "";
                                 row.remarks = item.remarks || "";
                                 row.gate_pass_outward_detail = item.name;

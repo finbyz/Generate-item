@@ -13,14 +13,44 @@ from frappe.utils import flt
 class GatePassOutward(Document):
 
     def before_submit(self):
+        if is_branch_transfer(self):
+            self.set_pending_qty()
         create_stock_entry(self)
+
+    def on_submit(self):
+        if is_branch_transfer(self):
+            create_draft_inward(self)
 
     def before_cancel(self):
         _on_gpo_before_cancel(self)
 
+    def on_cancel(self):
+        if is_branch_transfer(self):
+            _delete_draft_gpis(self)
+            cancel_linked_stock_entry(self)
+
     def validate(self):
 
+        self.validate_branch_transfer()
         self.calculate_totals()
+
+    def validate_branch_transfer(self):
+        if self.purpose != "Branch Transfer":
+            self.target_branch = None
+            return
+
+        if not self.target_branch:
+            frappe.throw(_("Target Branch is required for Branch Transfer."))
+        if self.target_branch == self.branch:
+            frappe.throw(_("Target Branch cannot be the same as Branch."))
+
+        # Sent with a Material Issue, never returned to the sender.
+        self.returnable = "No"
+
+    def set_pending_qty(self):
+        for row in (self.item_detail if self.is_stock_item else self.items):
+            row.received_qty = 0
+            row.pending_qty = flt(row.qty)
 
     def calculate_totals(self):
 
@@ -88,6 +118,94 @@ def _on_gpo_before_cancel(doc, method=None):
         raise
 
 
+def is_branch_transfer(doc):
+    """Old Branch Transfer passes have no Target Branch and keep the old flow."""
+    return doc.purpose == "Branch Transfer" and bool(doc.get("target_branch"))
+
+
+def cancel_linked_stock_entry(doc):
+    if doc.stock_entry and frappe.db.get_value("Stock Entry", doc.stock_entry, "docstatus") == 1:
+        se = frappe.get_doc("Stock Entry", doc.stock_entry)
+        se.flags.ignore_permissions = True
+        se.cancel()
+
+
+def _delete_draft_gpis(gpo_doc):
+    for name in frappe.get_all(
+        "Gate Pass Inward",
+        filters={"gate_pass_outward": gpo_doc.name, "docstatus": 0},
+        pluck="name",
+    ):
+        frappe.delete_doc("Gate Pass Inward", name, ignore_permissions=True)
+
+
+INWARD_SERIES = {
+    "Sanand": "GPIS.fiscal.####",
+    "Rabale": "GPIR.fiscal.####",
+    "Nandikoor": "GPIN.fiscal.####",
+}
+
+
+def create_draft_inward(gpo):
+    """Draft Gate Pass Inward for the target branch of a Branch Transfer."""
+    gpi = frappe.new_doc("Gate Pass Inward")
+    gpi.update({
+        "naming_series": INWARD_SERIES.get(gpo.target_branch),
+        "gate_pass_outward": gpo.name,
+        "branch": gpo.target_branch,
+        "date": gpo.date,
+        "billing_status": "Without Bill",
+        "party_type": gpo.party_type,
+        "party_name": gpo.party_name,
+        "remarks": gpo.remarks,
+        "is_stock_item": gpo.is_stock_item,
+    })
+    if gpo.is_stock_item:
+        for row in gpo.item_detail:
+            gpi.append("item_detail", {
+                "item": row.item,
+                "description": row.description,
+                "qty": row.qty,
+                "sent_qty": row.qty,
+                "pending_qty": row.qty,
+                "rate": row.rate,
+                "serial_no": row.serial_no,
+                "batch_no": row.batch_no,
+                "remarks": row.remarks,
+                "gate_pass_outward_detail": row.name,
+            })
+    else:
+        for row in gpo.items:
+            gpi.append("items", {
+                "sub_component": row.sub_component,
+                "description": row.description,
+                "sent_qty": row.qty,
+                "pending_qty": row.qty,
+                "quality": "Good",
+                "remarks": row.remarks,
+                "gate_pass_outward_item": row.name,
+            })
+
+    # The sender has no access to the target branch.
+    gpi.flags.from_outward = True
+    gpi.insert(ignore_permissions=True)
+
+    frappe.msgprint(
+        _("Draft Gate Pass Inward {0} created for {1}.").format(
+            frappe.bold(gpi.name), gpo.target_branch
+        ),
+        alert=True,
+        indicator="green",
+    )
+
+
+def get_user_branches():
+    """Branches the session user is restricted to. Empty list means no restriction."""
+    from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+
+    return [d.get("doc") for d in get_user_permissions().get("Branch") or []]
+
+
 def _cancel_linked_gpis(gpo_doc):
     gpi_names = frappe.get_all(
         "Gate Pass Inward",
@@ -96,7 +214,10 @@ def _cancel_linked_gpis(gpo_doc):
     )
     for gpi_name in gpi_names:
         try:
-            frappe.get_doc("Gate Pass Inward", gpi_name).cancel()
+            gpi = frappe.get_doc("Gate Pass Inward", gpi_name)
+            # The inward belongs to another branch in a Branch Transfer.
+            gpi.flags.ignore_permissions = is_branch_transfer(gpo_doc)
+            gpi.cancel()
         except Exception:
             frappe.log_error(
                 title=f"Cascade GPI Cancel Failed — {gpi_name}",
@@ -327,17 +448,26 @@ def get_pending_gate_pass_outward(doctype, txt, searchfield, start, page_len, fi
     if isinstance(filters, str):
         filters = frappe.parse_json(filters)
 
+    repair = ["gpo.returnable = 'Yes'", "IFNULL(gpo.target_branch, '') = ''"]
+    transfer = ["gpo.purpose = 'Branch Transfer'", "IFNULL(gpo.target_branch, '') != ''"]
+
     if isinstance(filters, dict) and filters.get("branch"):
-        conditions.append("gpo.branch = %(branch)s")
+        repair.append("gpo.branch = %(branch)s")
+        transfer.append("gpo.target_branch = %(branch)s")
         values["branch"] = filters.get("branch")
 
-    condition_str = f"AND {' AND '.join(conditions)}" if conditions else ""
+    # A Branch Transfer is visible only to the branch that receives it.
+    user_branches = get_user_branches()
+    if user_branches:
+        transfer.append("gpo.target_branch IN %(user_branches)s")
+        values["user_branches"] = tuple(user_branches)
+
+    condition_str = f"AND (({' AND '.join(repair)}) OR ({' AND '.join(transfer)}))"
 
     query = f"""
         SELECT gpo.name, gpo.date
         FROM `tabGate Pass Outward` gpo
         WHERE gpo.docstatus = 1
-          AND gpo.returnable = 'Yes'
           AND gpo.name LIKE %(txt)s
           AND (
               (gpo.is_stock_item = 1 AND EXISTS (

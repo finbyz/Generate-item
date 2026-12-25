@@ -2,11 +2,84 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import defaultdict, nowdate
+from frappe.utils import defaultdict, flt, nowdate
 from collections import defaultdict
+
+from generate_item.generate_item.doctype.gate_pass_outward.gate_pass_outward import (
+    cancel_linked_stock_entry,
+    get_user_branches,
+)
 
 
 class GatePassInward(Document):
+
+    def validate(self):
+        if get_transfer_outward(self):
+            self.validate_branch_transfer()
+
+    def validate_branch_transfer(self):
+        gpo = frappe.get_doc("Gate Pass Outward", self.gate_pass_outward)
+        if gpo.docstatus != 1:
+            frappe.throw(_("Gate Pass Outward {0} is not submitted.").format(gpo.name))
+        if self.branch != gpo.target_branch:
+            frappe.throw(
+                _("{0} is sent to {1}. Only that branch can receive it.").format(
+                    gpo.name, gpo.target_branch
+                )
+            )
+
+        self.is_stock_item = gpo.is_stock_item
+        is_stock = bool(gpo.is_stock_item)
+        sent = {d.name: d for d in (gpo.item_detail if is_stock else gpo.items)}
+        link = "gate_pass_outward_detail" if is_stock else "gate_pass_outward_item"
+        key = "item" if is_stock else "sub_component"
+        rows = self.item_detail if is_stock else self.items
+        if not rows:
+            frappe.throw(_("Add at least one item received from {0}.").format(gpo.name))
+
+        # insert() fills empty Warehouse fields with the sender's own defaults.
+        # The receiving branch picks the warehouse itself.
+        if self.flags.from_outward:
+            self.default_target_warehouse = None
+            for row in self.item_detail:
+                row.source_warehouse = row.target_warehouse = None
+
+        receiving = defaultdict(float)
+        for row in rows:
+            source = sent.get(row.get(link))
+            if not source or source.get(key) != row.get(key):
+                frappe.throw(
+                    _("Row {0}: this item is not part of {1}.").format(row.idx, gpo.name)
+                )
+            qty = flt(row.qty if is_stock else row.sent_qty)
+            if qty <= 0:
+                frappe.throw(_("Row {0}: Quantity must be greater than zero.").format(row.idx))
+            receiving[source.name] += qty
+            if receiving[source.name] > flt(source.pending_qty):
+                frappe.throw(
+                    _("Row {0}: only {1} is pending in {2}.").format(
+                        row.idx, flt(source.pending_qty), gpo.name
+                    )
+                )
+            if is_stock:
+                # Material Receipt has no source warehouse.
+                row.source_warehouse = None
+                self._check_target_warehouse(row.idx, row.target_warehouse)
+
+        if is_stock:
+            self._check_target_warehouse(None, self.default_target_warehouse)
+
+    def _check_target_warehouse(self, idx, warehouse):
+        if not warehouse:
+            return
+        branch = frappe.db.get_value("Warehouse", warehouse, "branch")
+        if branch and branch != self.branch:
+            label = _("Row {0}").format(idx) if idx else _("Default Target Warehouse")
+            frappe.throw(
+                _("{0}: warehouse {1} belongs to {2}, not {3}.").format(
+                    label, warehouse, branch, self.branch
+                )
+            )
 
     def before_submit(self):
         create_stock_entry(self)
@@ -17,6 +90,8 @@ class GatePassInward(Document):
     def on_cancel(self):
         
         self.update_outward_quantities(cancel=True)
+        if get_transfer_outward(self):
+            cancel_linked_stock_entry(self)
 
     # ------------------------------------------------------------------ #
     #  GPO qty sync                                                        #
@@ -204,13 +279,16 @@ def create_stock_entry(doc):
             _("No items found in Gate Pass Inward {0}").format(doc.name)
         )
 
-    purpose = "Material Transfer"
+    transfer_outward = get_transfer_outward(doc)
+    purpose = "Material Receipt" if transfer_outward else "Material Transfer"
+    # Receive at the value the source branch issued, so stock value is unchanged.
+    rates = _get_issue_rates(transfer_outward) if transfer_outward else {}
 
     # ── 1. Pre-flight validation ───────────────────────────────────────────
-    _validate_item_rows(doc)
+    _validate_item_rows(doc, purpose)
 
     # ── 2. Resolve: new SE or update existing draft ───────────────────────
-    se, is_new = _resolve_stock_entry(doc, doc.get("stock_entry"))
+    se, is_new = _resolve_stock_entry(doc, purpose, doc.get("stock_entry"))
 
     if se is None:
         return   # already submitted — skip
@@ -218,7 +296,7 @@ def create_stock_entry(doc):
     # ── 3. Rebuild items from current GPI item_detail ─────────────────────
     se.items = []
     for row in doc.item_detail:
-        se.append("items", {
+        args = {
             "item_code"                : row.item,
             "qty"                      : row.qty,
             "s_warehouse"              : row.source_warehouse,
@@ -229,7 +307,16 @@ def create_stock_entry(doc):
             "use_serial_batch_fields"  : 1,
             "serial_no"                : row.get("serial_no") or "",
             "batch_no"                 : row.get("batch_no") or "",
-        })
+        }
+        if transfer_outward:
+            rate = rates.get(row.gate_pass_outward_detail, 0)
+            args.update({
+                "s_warehouse": None,
+                "basic_rate": rate,
+                "set_basic_rate_manually": 1,
+                "allow_zero_valuation_rate": 0 if rate else 1,
+            })
+        se.append("items", args)
 
     # ── 4. Persist SE (insert new or save existing draft) ─────────────────
     if is_new:
@@ -274,7 +361,46 @@ def create_stock_entry(doc):
 # Helpers — same structure as GPO
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _resolve_stock_entry(doc, existing_se_name):
+def get_transfer_outward(doc):
+    """The linked outward, only when it is a Branch Transfer with a Target Branch."""
+    if not doc.gate_pass_outward:
+        return None
+    gpo = frappe.db.get_value(
+        "Gate Pass Outward",
+        doc.gate_pass_outward,
+        ["name", "purpose", "target_branch", "stock_entry"],
+        as_dict=True,
+    )
+    if gpo and gpo.purpose == "Branch Transfer" and gpo.target_branch:
+        return gpo
+    return None
+
+
+def _get_issue_rates(gpo):
+    """{outward row name: valuation rate of its Material Issue row}"""
+    outward_rows = frappe.get_all(
+        "Gate Pass Outward Detail",
+        filters={"parent": gpo.name, "parenttype": "Gate Pass Outward"},
+        order_by="idx",
+        pluck="name",
+    )
+    issued = frappe.get_all(
+        "Stock Entry Detail",
+        filters={"parent": gpo.stock_entry, "docstatus": 1},
+        fields=["idx", "valuation_rate"],
+        order_by="idx",
+    )
+    # The Material Issue rows are built one for one from the outward rows.
+    if len(issued) != len(outward_rows):
+        frappe.throw(
+            _("Material Issue {0} does not match Gate Pass Outward {1}.").format(
+                gpo.stock_entry, gpo.name
+            )
+        )
+    return {name: flt(row.valuation_rate) for name, row in zip(outward_rows, issued)}
+
+
+def _resolve_stock_entry(doc, purpose, existing_se_name):
     if existing_se_name and frappe.db.exists("Stock Entry", existing_se_name):
         se = frappe.get_doc("Stock Entry", existing_se_name)
 
@@ -288,23 +414,23 @@ def _resolve_stock_entry(doc, existing_se_name):
                 ),
                 indicator="orange", alert=True,
             )
-            return _build_new_se(doc), True
+            return _build_new_se(doc, purpose), True
 
         # docstatus == 0 — update draft in place
-        se.stock_entry_type = "Material Transfer"
-        se.purpose          = "Material Transfer"
+        se.stock_entry_type = purpose
+        se.purpose          = purpose
         se.posting_date     = doc.date or nowdate()
         se.branch           = doc.branch
         se.remarks          = _("Auto-created via Gate Pass Inward: {0}").format(doc.name)
         return se, False
 
-    return _build_new_se(doc), True
+    return _build_new_se(doc, purpose), True
 
 
-def _build_new_se(doc):
+def _build_new_se(doc, purpose):
     se = frappe.new_doc("Stock Entry")
-    se.stock_entry_type = "Material Transfer"
-    se.purpose          = "Material Transfer"
+    se.stock_entry_type = purpose
+    se.purpose          = purpose
     se.branch           = doc.branch
     se.posting_date     = doc.date or nowdate()
     se.company          = frappe.defaults.get_user_default("Company")
@@ -312,14 +438,14 @@ def _build_new_se(doc):
     return se
 
 
-def _validate_item_rows(doc):
+def _validate_item_rows(doc, purpose):
     for row in doc.item_detail:
         if not row.qty or row.qty <= 0:
             frappe.throw(
                 _("Row {0}: Quantity must be greater than zero "
                   "for item <b>{1}</b>.").format(row.idx, row.item)
             )
-        if not row.source_warehouse:
+        if purpose == "Material Transfer" and not row.source_warehouse:
             frappe.throw(
                 _("Row {0}: <b>Source Warehouse</b> is required "
                   "for item <b>{1}</b>.").format(row.idx, row.item)
@@ -412,3 +538,23 @@ def get_draft_inward_info(gate_pass_outward):
         "fully_covered"  : total_draft_qty >= total_pending,
         "is_stock_item"  : is_stock,
     }
+
+
+@frappe.whitelist()
+def get_outward_for_inward(gate_pass_outward: str):
+    """Outward data for the inward form.
+
+    The receiving branch cannot read the sender's Gate Pass Outward, so a Branch
+    Transfer is served here to users of its Target Branch only.
+    """
+    frappe.has_permission("Gate Pass Inward", "create", throw=True)
+    gpo = frappe.get_doc("Gate Pass Outward", gate_pass_outward)
+
+    if gpo.purpose == "Branch Transfer" and gpo.target_branch:
+        branches = get_user_branches()
+        if gpo.docstatus != 1 or (branches and gpo.target_branch not in branches):
+            frappe.throw(_("You cannot receive {0}.").format(gpo.name), frappe.PermissionError)
+    else:
+        gpo.check_permission("read")
+
+    return gpo.as_dict()
