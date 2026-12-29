@@ -78,7 +78,7 @@ doctype_js = {"Item" : "public/js/item.js",
               "Purchase Invoice" : "public/js/purchase_invoice.js",
               "Stock Entry" : ["public/js/stock_entry.js","public/js/scenario_workflow.js","public/js/stock_entry_warehouse_filter.js","public/js/stock_entry_branch_series.js"],
               "Subcontracting Order" : "public/js/subcontracting_order.js",
-              "Delivery Note" : "public/js/delivery_note.js",
+              "Delivery Note" : ["public/js/delivery_note.js","public/js/delivery_note_internal_transfer.js"],
               "Sales Invoice" : "public/js/sales_invoice.js",
               "Quality Inspection" : "public/js/quality_inspection.js",
               "Work Order" : "public/js/work_order.js",
@@ -326,13 +326,15 @@ doc_events = {
         "on_trash": "generate_item.utils.work_order.remove_modification_task_link"
     },
     "Delivery Note": {
+        "before_validate": "generate_item.utils.internal_transfer.set_target_warehouse",
         "after_insert": "generate_item.utils.delivery_note.after_insert",
         "validate": [
             "generate_item.utils.delivery_note.validate",
             "generate_item.mould_set_management.stock_guards.validate_serial_movement_in_generic_stock_doc",
         ],
         "before_save":"generate_item.utils.delivery_note.before_save",
-        "before_submit":"generate_item.utils.delivery_note.handle_free_issue_item"
+        "before_submit":"generate_item.utils.delivery_note.handle_free_issue_item",
+        "on_submit": "generate_item.utils.internal_transfer.create_internal_purchase_receipt",
     },
     "Purchase Invoice": {
         "validate": [
