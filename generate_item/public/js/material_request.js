@@ -1171,8 +1171,33 @@ function open_link_dialog(frm) {
 
 
 
+// Drawing and purchase specification fields, same fieldnames on Item and Material Request Item
+const MR_ITEM_DRAWING_FIELDS = MR_FIELDS_TO_PROPAGATE.filter(f => f !== 'custom_batch_no');
+
+// Manual Material Request only: rows with a Production Plan keep the values they came with
+function set_drawing_fields_from_item(frm, cdt, cdn) {
+    const row = locals[cdt][cdn];
+    if (!row || !row.item_code || row.production_plan || frm.doc.docstatus !== 0) return;
+
+    const item_code = row.item_code;
+    frappe.db.get_value("Item", item_code, MR_ITEM_DRAWING_FIELDS).then(r => {
+        const current = locals[cdt] && locals[cdt][cdn];
+        // the row was removed, changed or linked to a Production Plan while the call was running
+        if (!current || current.item_code !== item_code || current.production_plan) return;
+
+        const item = r.message || {};
+        const values = {};
+        MR_ITEM_DRAWING_FIELDS.forEach(f => { values[f] = item[f] || ""; });
+        frappe.model.set_value(cdt, cdn, values);
+    });
+}
+
 // Child table events
 frappe.ui.form.on("Material Request Item", {
+    item_code: function (frm, cdt, cdn) {
+        set_drawing_fields_from_item(frm, cdt, cdn);
+    },
+
     // This will trigger when bom_no field is changed manually
     bom_no: function (frm, cdt, cdn) {
         let row = locals[cdt][cdn];

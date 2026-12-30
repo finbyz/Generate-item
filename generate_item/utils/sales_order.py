@@ -81,7 +81,8 @@ def validate(doc, method):
 def validate_retention_percentage(doc):
     """Retention Percentage must be a plain number (0 to 100), no % sign or text.
     SO Approval TAT multiplies the net total by this value."""
-    value = str(doc.get("retention_percentage") or "").strip()
+    value = next((str(r.value or "").strip() for r in (doc.get("commercial") or [])
+                  if r.label == "Retention Percentage"), "")
     if not value:
         # Not mandatory: the Commercial T&C fields may be left blank
         return
@@ -105,6 +106,14 @@ def validate_commercial_values(doc):
                if r.label not in COMMERCIAL_CONDITIONAL and not str(r.value or "").strip()]
     mrb = by_label.get("MRB Documents Required")
     ret = by_label.get("Retention Percentage")
+    mrb_value = str(mrb.value or "").strip() if mrb else ""
+    if mrb_value:
+        if mrb_value.lower() not in ("yes", "no"):
+            frappe.throw(
+                frappe._("MRB Documents Required accepts only Yes or No."),
+                title=frappe._("Invalid MRB Documents Required"),
+            )
+        mrb.value = "Yes" if mrb_value.lower() == "yes" else "No"
     if mrb and str(mrb.value or "").strip().lower() == "yes" and ret and not str(ret.value or "").strip():
         missing.append("Retention Percentage (needed when MRB Documents Required is Yes)")
     if missing:

@@ -37,6 +37,14 @@ frappe.ui.form.on("Gate Pass Outward", {
         );
     },
 
+    purpose(frm) {
+        if (frm.doc.purpose === "Branch Transfer") {
+            frm.set_value("returnable", "No");
+        } else {
+            frm.set_value("target_branch", "");
+        }
+    },
+
     default_source_warehouse(frm) {
         let transaction_controller = new erpnext.TransactionController();
         transaction_controller.autofill_warehouse(

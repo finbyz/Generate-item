@@ -7,14 +7,18 @@ Hook: Purchase Receipt `before_submit`.
 
 For every row whose Item is in the "Patterns and Die" item group (or a sub-group), the
 serial numbers are written into `row.serial_no` (and `row.rejected_serial_no` for rejected
-qty) as `{Pattern Drawing No}-001`, `-002`, ... ERPNext's own `on_submit`
+qty) as `{Pattern Drawing No}-{Pattern Drawing Rev No}-001`, `-002`, ... ERPNext's own `on_submit`
 (`make_bundle_using_old_serial_batch_fields`) then creates the Serial and Batch Bundle and the
 standard Serial No records, Active in the row warehouse. Nothing is inserted here directly.
 
-The running number is per Pattern Drawing No (Item.custom_pattern_drawing_no), across all
-receipts, kept in `tabSeries` under `PATTERN-SERIAL::{DRAWING NO}-`. The counter row is locked
-with SELECT ... FOR UPDATE and updated in the submit transaction, so a failed submit rolls the
-counter back too. The revision is not part of the serial number.
+Pattern Drawing No and Pattern Drawing Rev No are read from the receipt row first. Whichever is
+empty there is read from the Item. When the revision is empty in both places the serial number
+stays `{Pattern Drawing No}-001`.
+
+The running number is per drawing no and revision, across all receipts, kept in `tabSeries` under
+`PATTERN-SERIAL::{DRAWING NO}-{REV NO}-`, so every revision starts at 001. The counter row is
+locked with SELECT ... FOR UPDATE and updated in the submit transaction, so a failed submit rolls
+the counter back too.
 """
 
 import re
@@ -36,13 +40,13 @@ def create_pattern_serials(doc, method=None):
 		return
 
 	pattern_groups = _pattern_groups()
-	plan = {}  # counter key -> {"drawing_no": str, "parts": [(row, field, qty)]}
+	plan = {}  # counter key -> {"prefix": str, "parts": [(row, field, qty)]}
 
 	for row in doc.items:
 		item = frappe.get_cached_value(
 			"Item",
 			row.item_code,
-			["item_group", "has_serial_no", "custom_pattern_drawing_no"],
+			["item_group", "has_serial_no", "custom_pattern_drawing_no", "custom_pattern_drawing_rev_no"],
 			as_dict=True,
 		)
 		if not item or item.item_group not in pattern_groups:
@@ -63,8 +67,11 @@ def create_pattern_serials(doc, method=None):
 				title=_("Pattern Serial Number"),
 			)
 
-		drawing_no = (item.custom_pattern_drawing_no or "").strip()
+		drawing_no = _row_or_item_value(row, item, "custom_pattern_drawing_no")
+		rev_no = _row_or_item_value(row, item, "custom_pattern_drawing_rev_no")
 		_validate_drawing_no(row, drawing_no)
+		_validate_rev_no(row, rev_no)
+		prefix = f"{drawing_no}-{rev_no}" if rev_no else drawing_no
 
 		for field, qty in (("serial_no", accepted), ("rejected_serial_no", rejected)):
 			if not qty:
@@ -80,16 +87,15 @@ def create_pattern_serials(doc, method=None):
 						title=_("Pattern Serial Number"),
 					)
 				continue  # typed by hand or carried over from an amended receipt: keep
-			key = drawing_no.upper()
-			plan.setdefault(key, {"drawing_no": drawing_no, "parts": []})["parts"].append((row, field, qty))
+			key = prefix.upper()
+			plan.setdefault(key, {"prefix": prefix, "parts": []})["parts"].append((row, field, qty))
 
 	summary = []
 	for key, entry in plan.items():
 		total = sum(qty for _row, _field, qty in entry["parts"])
-		start = _reserve_block(entry["drawing_no"], total)
+		start = _reserve_block(entry["prefix"], total)
 		for row, field, qty in entry["parts"]:
-			drawing_no = entry["drawing_no"]
-			serials = [f"{drawing_no}-{str(n).zfill(SERIAL_DIGITS)}" for n in range(start, start + qty)]
+			serials = [f"{entry['prefix']}-{str(n).zfill(SERIAL_DIGITS)}" for n in range(start, start + qty)]
 			row.set(field, "\n".join(serials))
 			row.use_serial_batch_fields = 1
 			start += qty
@@ -114,6 +120,11 @@ def create_pattern_serials(doc, method=None):
 
 def _pattern_groups():
 	return {PATTERN_ITEM_GROUP, *(get_descendants_of("Item Group", PATTERN_ITEM_GROUP) or [])}
+
+
+def _row_or_item_value(row, item, fieldname):
+	"""Value from the receipt row, or from the Item when the row has none."""
+	return (row.get(fieldname) or "").strip() or (item.get(fieldname) or "").strip()
 
 
 def _whole_qty(row, qty, label):
@@ -146,31 +157,41 @@ def _validate_drawing_no(row, drawing_no):
 		)
 
 
-def _reserve_block(drawing_no, qty):
-	"""Reserve `qty` numbers for the drawing no and return the first one.
+def _validate_rev_no(row, rev_no):
+	if "," in rev_no or "\n" in rev_no or "\r" in rev_no:
+		frappe.throw(
+			_("Row #{0}: Pattern Drawing Rev No {1} of Item {2} contains a comma or line break, which cannot be used in a serial number.").format(
+				row.idx, frappe.bold(rev_no), frappe.bold(row.item_code)
+			),
+			title=_("Pattern Serial Number"),
+		)
+
+
+def _reserve_block(prefix, qty):
+	"""Reserve `qty` numbers for the prefix (`{drawing no}-{rev no}`) and return the first one.
 
 	The counter row is locked until the submit transaction ends, so concurrent receipts
 	cannot get the same numbers, and a failed submit rolls the counter back.
 	"""
-	key = f"{SERIES_KEY_PREFIX}{drawing_no.upper()}-"
+	key = f"{SERIES_KEY_PREFIX}{prefix.upper()}-"
 	current = frappe.db.sql("SELECT `current` FROM `tabSeries` WHERE `name`=%s FOR UPDATE", key)
 	if current:
 		current = cint(current[0][0])
 	else:
-		current = _max_existing_suffix(drawing_no)
+		current = _max_existing_suffix(prefix)
 		frappe.db.sql("INSERT INTO `tabSeries` (`name`, `current`) VALUES (%s, %s)", (key, current))
 		frappe.db.sql("SELECT `current` FROM `tabSeries` WHERE `name`=%s FOR UPDATE", key)
 
 	# never reuse a number that already exists as a Serial No (opening stock, manual entry)
-	current = max(current, _max_existing_suffix(drawing_no))
+	current = max(current, _max_existing_suffix(prefix))
 	frappe.db.sql("UPDATE `tabSeries` SET `current`=%s WHERE `name`=%s", (current + qty, key))
 	return current + 1
 
 
-def _max_existing_suffix(drawing_no):
-	"""Highest N among Serial Nos named exactly `{drawing_no}-N` (digits only), else 0."""
-	like = drawing_no.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "-%"
-	pattern = re.compile(re.escape(drawing_no) + r"-(\d+)", re.IGNORECASE)
+def _max_existing_suffix(prefix):
+	"""Highest N among Serial Nos named exactly `{prefix}-N` (digits only), else 0."""
+	like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "-%"
+	pattern = re.compile(re.escape(prefix) + r"-(\d+)", re.IGNORECASE)
 	highest = 0
 	for (name,) in frappe.db.sql("SELECT name FROM `tabSerial No` WHERE name LIKE %s", like):
 		match = pattern.fullmatch(name)

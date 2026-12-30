@@ -2636,25 +2636,6 @@ frappe.ui.form.on('Sales Order Item', {
     }
 });
 
-// Retention Percentage: numbers only (no % sign), because SO Approval TAT multiplies by it.
-frappe.ui.form.on('Sales Order', {
-    retention_percentage(frm) {
-        const raw = String(frm.doc.retention_percentage || '');
-        if (!raw) return;
-        const cleaned = raw.replace(/[^0-9.]/g, '').replace(/^(\d*\.\d*)\..*$/, '$1');
-        if (cleaned !== raw.trim()) {
-            frappe.show_alert({ message: __('Retention Percentage: enter only a number (no % sign).'), indicator: 'orange' });
-            frm.set_value('retention_percentage', cleaned);
-        }
-    },
-    validate(frm) {
-        const v = String(frm.doc.retention_percentage || '').trim();
-        if (v && (!/^\d+(\.\d+)?$/.test(v) || parseFloat(v) > 100)) {
-            frappe.throw(__('Retention Percentage must be a number between 0 and 100 without the % sign.'));
-        }
-    }
-});
-
 // ---------------------------------------------------------------------------
 // Commercial tab: fixed label/value table (child doctype "Commercial").
 // Label = read-only Select, Value = optional. Rows are auto-added and cannot be
@@ -2726,7 +2707,22 @@ function commercial_sync_rows(frm) {
     return changed;
 }
 
+// Hint shown next to a label in the grid only. The saved label stays the same,
+// so reports, alerts and prints that look for the plain label keep working.
+const COMMERCIAL_LABEL_HINTS = {
+    "MRB Documents Required": "MRB Documents Required (Yes / No)",
+    "Retention Percentage": "Retention Percentage (Number only)",
+};
+
+function commercial_set_label_hints() {
+    const map = frappe.meta.docfield_map && frappe.meta.docfield_map["Commercial"];
+    if (!map || !map.label || map.label.__hints_set) return;
+    map.label.formatter = (value) => COMMERCIAL_LABEL_HINTS[value] || value;
+    map.label.__hints_set = true;
+}
+
 function commercial_refresh_ui(frm) {
+    commercial_set_label_hints();
     commercial_inject_style();
     const grid = frm.fields_dict.commercial && frm.fields_dict.commercial.grid;
     if (grid) {
@@ -2762,6 +2758,17 @@ frappe.ui.form.on("Sales Order", {
 frappe.ui.form.on("Commercial", {
     value(frm, cdt, cdn) {
         const row = locals[cdt][cdn];
+        if (row && row.label === "MRB Documents Required") {
+            // MRB Documents Required takes Yes or No only. Anything else is cleared.
+            const v = String(row.value || "").trim().toLowerCase();
+            if (v && v !== "yes" && v !== "no") {
+                frappe.show_alert({ message: __("MRB Documents Required: enter only Yes or No."), indicator: "orange" });
+                frappe.model.set_value(cdt, cdn, "value", "");
+            } else if (v) {
+                const norm = v === "yes" ? "Yes" : "No";
+                if (row.value !== norm) frappe.model.set_value(cdt, cdn, "value", norm);
+            }
+        }
         if (row && ["ABG Required", "PBG Required"].includes(row.label)) {
             // Bank guarantee Required rows take Yes or No only.
             const v = String(row.value || "").trim().toLowerCase();

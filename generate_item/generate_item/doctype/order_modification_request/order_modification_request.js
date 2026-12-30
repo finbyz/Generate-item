@@ -124,31 +124,40 @@ type: function (frm) {
             let so = frappe.get_doc("Sales Order", frm.doc.sales_order);
 
             // ── Commercial T&C
+            // Rows of the Sales Order `commercial` table: OMR field -> row label
+            const commercial_table_map = {
+                "price_basis": "Price Basis",
+                "mode_of_dispatch": "Mode of Dispatch",
+                "validity": "Validity",
+                "freight_charges": "Freight Charges",
+                "transit_insurance": "Transit Insurance",
+                "delivery": "Delivery",
+                "tpi_agency_charges": "TPI Agency Charges",
+                "inspection": "Inspection",
+                "legal_requirement": "Legal Requirement",
+                "test_certificate": "Test Certificate",
+                "bank_charges": "Bank Charges",
+                "liquidate_damage": "Liquidate Damage",
+                "packing_and_forwarding": "Packing and Forwarding",
+                "packing_type": "Packing Type",
+                "painting_specification": "Painting Specification",
+                "qsl_no": "QSL No.",
+                "drawing_approvalqap": "Drawing Approval-QAP",
+                "manufacturing_clearance": "Manufacturing Clearance",
+                "api_monogram": "API Monogram",
+                "ce_marking": "CE Marking",
+                "eway_bill": "E-Way Bill",
+                "repeat_order_ref": "Repeat Order Ref."
+            };
+            $.each(commercial_table_map, function(omr_field, label) {
+                const row = (so.commercial || []).find((r) => r.label === label);
+                frm.set_value(omr_field, (row && row.value) || "");
+            });
+
+            // Commercial T&C values that are still Sales Order fields
             const commercial_map = {
-                "price_basis":           "custom_price_basis",
-                "mode_of_dispatch": "custom_mode_of_dispatch",
-                "validity":              "custom_validity",
-                "freight_charges":       "custom_freight_charges",
-                "transit_insurance":     "custom_transit_insurance",
-                "delivery":              "custom_delivery",
-                "tpi_agency_charges":    "custom_tpi_agency_charges",
-                "inspection":            "custom_inspection",
-                "legal_requirement":     "custom_legal_requirement",
-                "test_certificate":      "custom_test_certificate",
-                "bank_charges":          "custom_bank_charges",
-                "liquidate_damage":      "custom_liquidate_damage",
-                "packing_and_forwarding":"custom_packing_and_forwarding",
-                "packing_type":          "custom_packing_type",
-                "painting_specification":"custom_painting_specification",
-                "qsl_no":                "custom_qsl_no",
-                "drawing_approvalqap":   "custom_drawing_approvalqap",
-                "manufacturing_clearance":"custom_manufacturing_clearance",
-                "api_monogram":          "custom_api_monogram",
-                "ce_marking":            "custom_ce_marking",
-                "eway_bill":             "custom_eway_bill",
-                "repeat_order_ref":      "custom_repeat_order_ref",
-                "payment_terms":         "custom_payment_terms",
-                "bank_guaranty":         "custom_bank_guaranty"
+                "payment_terms": "custom_payment_terms",
+                "bank_guaranty": "custom_bank_guaranty"
             };
 
             // ── Details

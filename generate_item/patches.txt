@@ -13,3 +13,4 @@ generate_item.patches.backfill_sales_order_commercial_table
 generate_item.patches.backfill_sales_order_commercial_table #2
 generate_item.patches.recalculate_so_item_work_order_qty
 generate_item.patches.move_item_allow_checkboxes_to_details
+generate_item.patches.setup_internal_transfer

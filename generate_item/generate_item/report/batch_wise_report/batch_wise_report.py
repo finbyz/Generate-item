@@ -123,7 +123,7 @@ def get_data(filters):
 		SELECT
 			so.transaction_date,
 			(SELECT MAX(modification_time) FROM `tabState Change Items` WHERE parent = so.name AND workflow_state = 'Approved') AS so_approval_date,
-			so.custom_repeat_order_ref AS repeat_order_ref,
+			(SELECT c.value FROM `tabCommercial` c WHERE c.parent = so.name AND c.parenttype = 'Sales Order' AND c.parentfield = 'commercial' AND c.label = 'Repeat Order Ref.' LIMIT 1) AS repeat_order_ref,
 			so.status AS order_status,
 			soi.line_status,
 			soi.tag_no ,

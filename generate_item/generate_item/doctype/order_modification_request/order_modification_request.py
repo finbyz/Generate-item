@@ -2,6 +2,7 @@ import json
 import re
 
 import frappe
+from generate_item.utils.commercial_values import set_commercial_values
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
@@ -418,31 +419,36 @@ class OrderModificationRequest(Document):
         """Updates Commercial T&C + Details + Reference Data + Terms & Conditions in Sales Order"""
 
         # ── Commercial T&C
+        # Rows of the Sales Order `commercial` table: OMR field -> row label
+        commercial_table_map = {
+            "rev_price_basis": "Price Basis",
+            "rev_mode_of_dispatch": "Mode of Dispatch",
+            "rev_validity": "Validity",
+            "rev_freight_charges": "Freight Charges",
+            "rev_transit_insurance": "Transit Insurance",
+            "rev_delivery": "Delivery",
+            "rev_tpi_agency_charges": "TPI Agency Charges",
+            "rev_inspection": "Inspection",
+            "rev_legal_requirement": "Legal Requirement",
+            "rev_test_certificate": "Test Certificate",
+            "rev_bank_charges": "Bank Charges",
+            "rev_liquidate_damage": "Liquidate Damage",
+            "rev_packing_and_forwarding": "Packing and Forwarding",
+            "rev_packing_type": "Packing Type",
+            "rev_painting_specification": "Painting Specification",
+            "rev_qsl_no": "QSL No.",
+            "rev_drawing_approvalqap": "Drawing Approval-QAP",
+            "rev_manufacturing_clearance": "Manufacturing Clearance",
+            "rev_api_monogram": "API Monogram",
+            "rev_ce_marking": "CE Marking",
+            "rev_eway_bill": "E-Way Bill",
+            "rev_repeat_order_ref": "Repeat Order Ref.",
+        }
+
+        # Commercial T&C values that are still Sales Order fields
         commercial_map = {
-            "rev_price_basis":            "custom_price_basis",
-            "rev_mode_of_dispatch":       "custom_mode_of_dispatch",
-            "rev_validity":               "custom_validity",
-            "rev_freight_charges":        "custom_freight_charges",
-            "rev_transit_insurance":      "custom_transit_insurance",
-            "rev_delivery":               "custom_delivery",
-            "rev_tpi_agency_charges":     "custom_tpi_agency_charges",
-            "rev_inspection":             "custom_inspection",
-            "rev_legal_requirement":      "custom_legal_requirement",
-            "rev_test_certificate":       "custom_test_certificate",
-            "rev_bank_charges":           "custom_bank_charges",
-            "rev_liquidate_damage":       "custom_liquidate_damage",
-            "rev_packing_and_forwarding": "custom_packing_and_forwarding",
-            "rev_packing_type":           "custom_packing_type",
-            "rev_painting_specification": "custom_painting_specification",
-            "rev_qsl_no":                 "custom_qsl_no",
-            "rev_drawing_approvalqap":       "custom_drawing_approvalqap",
-            "rev_manufacturing_clearance":"custom_manufacturing_clearance",
-            "rev_api_monogram":           "custom_api_monogram",
-            "rev_ce_marking":             "custom_ce_marking",
-            "rev_eway_bill":              "custom_eway_bill",
-            "rev_repeat_order_ref":       "custom_repeat_order_ref",
-            "rev_payment_terms":          "custom_payment_terms",
-            "rev_bank_guaranty":          "custom_bank_guaranty",
+            "rev_payment_terms": "custom_payment_terms",
+            "rev_bank_guaranty": "custom_bank_guaranty",
         }
 
         # ── Details
@@ -480,6 +486,12 @@ class OrderModificationRequest(Document):
             val = self.get(omr_field)
             if val is not None and val != "":
                 update_values[so_field] = val
+
+        set_commercial_values(
+            self.sales_order,
+            {label: self.get(omr_field) for omr_field, label in commercial_table_map.items()
+             if self.get(omr_field) is not None and self.get(omr_field) != ""},
+        )
 
         if update_values:
             # Refactor: frappe.db.set_value() with a field/value dict replaces
