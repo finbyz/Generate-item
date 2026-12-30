@@ -2707,7 +2707,22 @@ function commercial_sync_rows(frm) {
     return changed;
 }
 
+// Hint shown next to a label in the grid only. The saved label stays the same,
+// so reports, alerts and prints that look for the plain label keep working.
+const COMMERCIAL_LABEL_HINTS = {
+    "MRB Documents Required": "MRB Documents Required (Yes / No)",
+    "Retention Percentage": "Retention Percentage (Number only)",
+};
+
+function commercial_set_label_hints() {
+    const map = frappe.meta.docfield_map && frappe.meta.docfield_map["Commercial"];
+    if (!map || !map.label || map.label.__hints_set) return;
+    map.label.formatter = (value) => COMMERCIAL_LABEL_HINTS[value] || value;
+    map.label.__hints_set = true;
+}
+
 function commercial_refresh_ui(frm) {
+    commercial_set_label_hints();
     commercial_inject_style();
     const grid = frm.fields_dict.commercial && frm.fields_dict.commercial.grid;
     if (grid) {
@@ -2743,6 +2758,17 @@ frappe.ui.form.on("Sales Order", {
 frappe.ui.form.on("Commercial", {
     value(frm, cdt, cdn) {
         const row = locals[cdt][cdn];
+        if (row && row.label === "MRB Documents Required") {
+            // MRB Documents Required takes Yes or No only. Anything else is cleared.
+            const v = String(row.value || "").trim().toLowerCase();
+            if (v && v !== "yes" && v !== "no") {
+                frappe.show_alert({ message: __("MRB Documents Required: enter only Yes or No."), indicator: "orange" });
+                frappe.model.set_value(cdt, cdn, "value", "");
+            } else if (v) {
+                const norm = v === "yes" ? "Yes" : "No";
+                if (row.value !== norm) frappe.model.set_value(cdt, cdn, "value", norm);
+            }
+        }
         if (row && ["ABG Required", "PBG Required"].includes(row.label)) {
             // Bank guarantee Required rows take Yes or No only.
             const v = String(row.value || "").trim().toLowerCase();

@@ -106,6 +106,14 @@ def validate_commercial_values(doc):
                if r.label not in COMMERCIAL_CONDITIONAL and not str(r.value or "").strip()]
     mrb = by_label.get("MRB Documents Required")
     ret = by_label.get("Retention Percentage")
+    mrb_value = str(mrb.value or "").strip() if mrb else ""
+    if mrb_value:
+        if mrb_value.lower() not in ("yes", "no"):
+            frappe.throw(
+                frappe._("MRB Documents Required accepts only Yes or No."),
+                title=frappe._("Invalid MRB Documents Required"),
+            )
+        mrb.value = "Yes" if mrb_value.lower() == "yes" else "No"
     if mrb and str(mrb.value or "").strip().lower() == "yes" and ret and not str(ret.value or "").strip():
         missing.append("Retention Percentage (needed when MRB Documents Required is Yes)")
     if missing:
