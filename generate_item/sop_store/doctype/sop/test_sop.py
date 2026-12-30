@@ -18,6 +18,7 @@ from werkzeug.test import create_environ
 from werkzeug.wrappers import Request
 
 from generate_item.sop_store.browser import is_allowed_browser
+from generate_item.sop_store.cleanup import delete_abandoned_uploads
 from generate_item.sop_store.pages import get_page, get_pages
 
 PRIVATE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -197,6 +198,38 @@ class TestSOP(unittest.TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			frappe.delete_doc("File", self.file.name)
 		self.assertTrue(os.path.exists(self.file.get_full_path()))
+
+	def test_only_old_abandoned_uploads_are_deleted(self):
+		form = dict(attached_to_doctype="SOP File", attached_to_name="new-sop-file-test", attached_to_field="file")
+		long_ago = "1990-01-01 00:00:00"
+		abandoned, fresh = (
+			frappe.get_doc(
+				doctype="File", file_name=f"sop-test-{n}.pdf", content=make_pdf(n), is_private=1, **form
+			).insert()
+			for n in (4, 5)
+		)
+		for file in (abandoned, fresh):
+			self.addCleanup(file.delete_file_data_content)
+		for name in (abandoned.name, self.file.name):
+			frappe.db.set_value("File", name, "creation", long_ago, update_modified=False)
+
+		# The limit is set so high that only the backdated records of this test can match
+		delete_abandoned_uploads(older_than_hours=24 * 365 * 30)
+
+		self.assertFalse(frappe.db.exists("File", abandoned.name))
+		self.assertTrue(frappe.db.exists("File", fresh.name))
+		self.assertTrue(frappe.db.exists("File", self.file.name))
+
+	def test_deleting_a_sop_file_deletes_its_file(self):
+		self.revise()
+		path = self.file.get_full_path()
+		frappe.delete_doc("SOP File", self.sop_file.name)
+		self.assertFalse(frappe.db.exists("File", self.file.name))
+		# Frappe removes the PDF from disk after the commit
+		for after_commit in list(frappe.db.after_commit._functions):
+			if getattr(after_commit, "__name__", "") == "_delete_file_on_disk":
+				after_commit()
+		self.assertFalse(os.path.exists(path))
 
 	def test_file_in_use_cannot_be_replaced(self):
 		other = self.upload("sop-test-replace.pdf", make_pdf(1), is_private=1)

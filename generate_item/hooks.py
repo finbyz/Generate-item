@@ -434,7 +434,8 @@ scheduler_events = {
         "generate_item.scheduler_events.auto_linking_pp_with_mr.auto_link_production_plan",
 		"generate_item.utils.bank_guarantee_alerts.run_daily",
 		"generate_item.utils.so_approval_delay_alerts.run_daily",
-		"generate_item.utils.report_email_scheduler.execute_weekly_report_email_scheduler"
+		"generate_item.utils.report_email_scheduler.execute_weekly_report_email_scheduler",
+		"generate_item.sop_store.cleanup.delete_abandoned_uploads",
 	],
 	"hourly": [
 		"generate_item.utils.bom_tat.reconcile",
